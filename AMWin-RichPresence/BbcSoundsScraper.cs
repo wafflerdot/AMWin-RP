@@ -60,6 +60,7 @@ namespace AMWin_RichPresence {
         private int coverArtFails;
         private int durationFails;
 
+        private string? trackedStationId;
         private string? trackedBroadcastKey;
         private DateTime? lastProcessedFetchUtc;
         private readonly Dictionary<string, TrackTimingObservation> trackObservations = new(StringComparer.OrdinalIgnoreCase);
@@ -190,10 +191,17 @@ namespace AMWin_RichPresence {
                 bestMatch.AlbumArtist,
                 bestMatch.Subtitle
             };
-            var allCandidates = metadataCandidates.Concat(bbcWindowTitles);
+            var stationCandidates = new[] {
+                bestMatch.Album,
+                bestMatch.AlbumArtist
+            }.Concat(bbcWindowTitles).Concat([
+                bestMatch.Title,
+                bestMatch.Artist,
+                bestMatch.Subtitle
+            ]);
 
             var timelineInfo = ReadTimeline(bestMatch.Session, bestMatch.IsPaused);
-            var station = await apiClient.ResolveStationAsync(allCandidates);
+            var station = await apiClient.ResolveStationAsync(stationCandidates);
 
             bool windowSaysLive = bbcWindowTitles.Any(t =>
                 t.Contains("- Live -", StringComparison.OrdinalIgnoreCase)
@@ -613,6 +621,17 @@ namespace AMWin_RichPresence {
                 return;
             }
 
+            if (!string.Equals(station.StationId, trackedStationId, StringComparison.OrdinalIgnoreCase)) {
+                trackedStationId = station.StationId;
+                trackedBroadcastKey = null;
+                lastProcessedFetchUtc = null;
+                trackObservations.Clear();
+                calibratedDriftMinSec = null;
+                calibratedDriftMaxSec = null;
+                calibratedDriftSec = null;
+                driftFromEndObservation = false;
+            }
+
             string broadcastKey;
             if (liveState.CurrentBroadcast != null) {
                 broadcastKey = !string.IsNullOrWhiteSpace(liveState.CurrentBroadcast.Id)
@@ -969,6 +988,7 @@ namespace AMWin_RichPresence {
             lastLiveStation = null;
             currentTrackStartedUtc = null;
             lastMatchedSessionLog = null;
+            trackedStationId = null;
             trackedBroadcastKey = null;
             lastProcessedFetchUtc = null;
             trackObservations.Clear();

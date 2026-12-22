@@ -204,6 +204,12 @@ namespace AMWin_RichPresence {
             }
 
             foreach (var text in candidates) {
+                if (aliases.TryGetValue(text, out var exact)) {
+                    return exact;
+                }
+            }
+
+            foreach (var text in candidates) {
                 foreach (var entry in sortedAliases) {
                     if (ContainsWholeToken(text, entry.Key)) {
                         return entry.Value;
