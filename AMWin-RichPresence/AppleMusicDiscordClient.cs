@@ -51,13 +51,10 @@ internal class AppleMusicDiscordClient {
         }
 
         private static bool TimestampsClose(DateTime? a, DateTime? b) {
-            if (a.HasValue != b.HasValue) {
-                return false;
+            if (a.HasValue && b.HasValue) {
+                return Math.Abs((a.Value - b.Value).TotalSeconds) <= 2.0;
             }
-            if (!a.HasValue) {
-                return true;
-            }
-            return Math.Abs((a.Value - b.Value).TotalSeconds) <= 2.0;
+            return a.HasValue == b.HasValue;
         }
     }
 
