@@ -42,7 +42,7 @@ namespace AMWin_RichPresence {
         public static string BbcSoundsBaseUrl               = "https://www.bbc.co.uk/sounds";
         public static string BbcSoundsLiveUrlFormat         = "https://www.bbc.co.uk/sounds/play/live:{0}";
         public static string BbcRmsBaseUrl                  = "https://rms.api.bbc.co.uk/v2";
-        public static int    BbcRmsPollIntervalSeconds      = 15; // seconds
+        public static int    BbcRmsPollIntervalSeconds      = 10; // seconds
         public static string WindowsStartupFolder => Environment.GetFolderPath(Environment.SpecialFolder.Startup);
         public static string WindowsAppDataFolder => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         public static string AppDataFolder => Path.Combine(WindowsAppDataFolder, ApplicationStylisedName);

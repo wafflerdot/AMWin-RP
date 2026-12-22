@@ -72,7 +72,7 @@ internal class AppleMusicDiscordClient {
     string? songLyrics = null;
     volatile bool isConnected = false;
     DiscordClientType preferredClient;
-    PresenceSnapshot? lastSentPresence = null;
+    volatile PresenceSnapshot? lastSentPresence = null;
 
     public AppleMusicDiscordClient(
         string discordClientID,

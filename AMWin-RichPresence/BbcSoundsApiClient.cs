@@ -12,6 +12,7 @@ namespace AMWin_RichPresence {
     internal record BbcStationInfo(string StationId, string DisplayName);
 
     internal class BbcLiveSegmentInfo {
+        public string? Id { get; init; }
         public string Artist { get; init; } = "";
         public string TrackTitle { get; init; } = "";
         public string? TertiaryTitle { get; init; }
@@ -19,10 +20,12 @@ namespace AMWin_RichPresence {
         public int? DurationSeconds { get; init; }
         public int? OffsetStart { get; init; }
         public int? OffsetEnd { get; init; }
+        public string? OffsetLabel { get; init; }
         public bool NowPlaying { get; init; }
     }
 
     internal class BbcLiveBroadcastInfo {
+        public string? Id { get; init; }
         public string? ShowTitle { get; init; }
         public string? Subtitle { get; init; }
         public string? ArtworkUrl { get; init; }
@@ -237,7 +240,7 @@ namespace AMWin_RichPresence {
             var now = DateTime.UtcNow;
             if (cachedLiveState != null
                 && string.Equals(cachedLiveState.Station.StationId, station.StationId, StringComparison.OrdinalIgnoreCase)
-                && (now - cachedLiveState.FetchedAtUtc).TotalSeconds < Constants.BbcRmsPollIntervalSeconds) {
+                && (now - cachedLiveState.FetchedAtUtc).TotalSeconds < Constants.BbcRmsPollIntervalSeconds - 0.5) {
                 return cachedLiveState;
             }
 
@@ -254,7 +257,7 @@ namespace AMWin_RichPresence {
                     CurrentTrack = segments.FirstOrDefault(s => s.NowPlaying),
                     RecentMusicSegments = segments,
                     CurrentBroadcast = broadcastTask.Result,
-                    FetchedAtUtc = now
+                    FetchedAtUtc = DateTime.UtcNow
                 };
 
                 cachedLiveState = state;
@@ -295,12 +298,14 @@ namespace AMWin_RichPresence {
                         bool nowPlaying = false;
                         int? offsetStart = null;
                         int? offsetEnd = null;
+                        string? offsetLabel = null;
                         if (item.TryGetProperty("offset", out var offset) && offset.ValueKind == JsonValueKind.Object) {
                             if (offset.TryGetProperty("now_playing", out var npProp) && (npProp.ValueKind == JsonValueKind.True || npProp.ValueKind == JsonValueKind.False)) {
                                 nowPlaying = npProp.GetBoolean();
                             }
                             offsetStart = GetInt(offset, "start");
                             offsetEnd = GetInt(offset, "end");
+                            offsetLabel = GetString(offset, "label");
                         }
 
                         string? primary = null;
@@ -321,6 +326,7 @@ namespace AMWin_RichPresence {
                             : null;
 
                         segments.Add(new BbcLiveSegmentInfo {
+                            Id = GetString(item, "id"),
                             Artist = primary?.Trim() ?? "",
                             TrackTitle = secondary?.Trim() ?? "",
                             TertiaryTitle = tertiary?.Trim(),
@@ -328,6 +334,7 @@ namespace AMWin_RichPresence {
                             DurationSeconds = duration,
                             OffsetStart = offsetStart,
                             OffsetEnd = offsetEnd,
+                            OffsetLabel = offsetLabel?.Trim(),
                             NowPlaying = nowPlaying
                         });
                     }
@@ -381,6 +388,7 @@ namespace AMWin_RichPresence {
                     }
 
                     return new BbcLiveBroadcastInfo {
+                        Id = GetString(item, "id"),
                         ShowTitle = showTitle?.Trim(),
                         Subtitle = subtitle?.Trim(),
                         ArtworkUrl = FormatImageUrl(GetString(item, "image_url")),

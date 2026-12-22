@@ -43,6 +43,8 @@ namespace AMWin_RichPresence {
             "world service"
         ];
 
+        private static readonly Regex MinutesAgoLabelRegex = new(@"^(\d+)\s+minutes?\s+ago$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
         private readonly BbcSoundsApiClient apiClient;
         private readonly Logger? logger;
         private string? lastFmApiKey;
@@ -57,6 +59,14 @@ namespace AMWin_RichPresence {
         private string? lastMatchedSessionLog;
         private int coverArtFails;
         private int durationFails;
+
+        private string? trackedBroadcastKey;
+        private DateTime? lastProcessedFetchUtc;
+        private readonly Dictionary<string, TrackTimingObservation> trackObservations = new(StringComparer.OrdinalIgnoreCase);
+        private double? calibratedDriftMinSec;
+        private double? calibratedDriftMaxSec;
+        private double? calibratedDriftSec;
+        private bool driftFromLiveObservation;
 
         public BbcSoundsScraper(string? lastFmApiKey, string appleMusicRegion, Logger? logger = null) {
             this.lastFmApiKey = lastFmApiKey;
@@ -207,6 +217,7 @@ namespace AMWin_RichPresence {
             lastLiveStation = station;
 
             var liveState = await apiClient.GetLiveStateAsync(station);
+            UpdateBroadcastTimingState(station, liveState);
             var showName = liveState?.CurrentBroadcast?.ShowTitle;
             var broadcastArtwork = liveState?.CurrentBroadcast?.ArtworkUrl;
             var stationLogo = liveState?.CurrentBroadcast?.StationLogoUrl;
@@ -337,12 +348,16 @@ namespace AMWin_RichPresence {
         }
 
         private async Task FetchFallbacksAsync(AppleMusicWebScraper webScraper, bool needArt, bool needDuration) {
-            if (currentSong == null) {
+            var targetSong = currentSong;
+            if (targetSong == null) {
                 return;
             }
 
             if (needArt) {
                 var artResult = await webScraper.GetAlbumArtUrl();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (artResult == null) {
                     coverArtFails++;
                     if (coverArtFails == Constants.NumFailedSearchesBeforeAbandon) {
@@ -350,12 +365,15 @@ namespace AMWin_RichPresence {
                     }
                 } else {
                     coverArtFails = 0;
-                    currentSong.CoverArtUrl = artResult;
+                    targetSong.CoverArtUrl = artResult;
                 }
             }
 
             if (needDuration) {
                 var durResult = await webScraper.GetSongDuration();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 var parsed = ParseTimeString(durResult);
                 if (parsed == null) {
                     durationFails++;
@@ -364,7 +382,7 @@ namespace AMWin_RichPresence {
                     }
                 } else {
                     durationFails = 0;
-                    currentSong.SongDuration = parsed;
+                    targetSong.SongDuration = parsed;
                 }
             }
         }
@@ -518,7 +536,246 @@ namespace AMWin_RichPresence {
             return (webCatalogPids, standaloneBbcPids, bbcWindowTitles);
         }
 
-        private static bool SelectActiveTrackForDelay(
+        private static string GetSegmentKey(BbcLiveSegmentInfo seg) {
+            return !string.IsNullOrWhiteSpace(seg.Id)
+                ? seg.Id!
+                : $"{seg.Artist}|{seg.TrackTitle}|{seg.OffsetStart?.ToString() ?? ""}";
+        }
+
+        private static int? ParseMinutesAgoLabel(string? label) {
+            if (string.IsNullOrWhiteSpace(label)) {
+                return null;
+            }
+            var trimmed = label.Trim();
+            if (string.Equals(trimmed, "Just Now", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Contains("less than a minute", StringComparison.OrdinalIgnoreCase)) {
+                return 0;
+            }
+            var match = MinutesAgoLabelRegex.Match(trimmed);
+            if (match.Success && int.TryParse(match.Groups[1].Value, out int minutes)) {
+                return minutes;
+            }
+            return null;
+        }
+
+        private void PruneTrackObservations(DateTime referenceUtc) {
+            List<string>? staleKeys = null;
+            foreach (var kvp in trackObservations) {
+                if ((referenceUtc - kvp.Value.LastSeenUtc) > TimeSpan.FromMinutes(15)) {
+                    staleKeys ??= new List<string>();
+                    staleKeys.Add(kvp.Key);
+                }
+            }
+            if (staleKeys != null) {
+                foreach (var key in staleKeys) {
+                    trackObservations.Remove(key);
+                }
+            }
+        }
+
+        private void UpdateBroadcastTimingState(BbcStationInfo station, BbcLiveState? liveState) {
+            if (liveState == null || liveState.FetchedAtUtc == lastProcessedFetchUtc) {
+                return;
+            }
+
+            string broadcastKey;
+            if (liveState.CurrentBroadcast != null) {
+                broadcastKey = !string.IsNullOrWhiteSpace(liveState.CurrentBroadcast.Id)
+                    ? liveState.CurrentBroadcast.Id!
+                    : $"{station.StationId}:{liveState.CurrentBroadcast.StartUtc?.ToString("O") ?? ""}";
+            } else {
+                broadcastKey = station.StationId;
+            }
+
+            if (!string.Equals(broadcastKey, trackedBroadcastKey, StringComparison.OrdinalIgnoreCase)) {
+                trackedBroadcastKey = broadcastKey;
+                lastProcessedFetchUtc = null;
+                calibratedDriftMinSec = null;
+                calibratedDriftMaxSec = null;
+                calibratedDriftSec = null;
+                driftFromLiveObservation = false;
+                PruneTrackObservations(liveState.FetchedAtUtc);
+            }
+
+            var prevFetchUtc = lastProcessedFetchUtc;
+            var currFetchUtc = liveState.FetchedAtUtc;
+            var broadcastStart = liveState.CurrentBroadcast?.StartUtc;
+            bool hasRecentPrevPoll = prevFetchUtc.HasValue && (currFetchUtc - prevFetchUtc.Value) <= TimeSpan.FromSeconds(45);
+            DateTime? midpointUtc = hasRecentPrevPoll
+                ? prevFetchUtc!.Value + TimeSpan.FromTicks((currFetchUtc - prevFetchUtc.Value).Ticks / 2)
+                : null;
+
+            var currentSegmentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var seg in liveState.RecentMusicSegments) {
+                var key = GetSegmentKey(seg);
+                currentSegmentKeys.Add(key);
+
+                bool exists = trackObservations.TryGetValue(key, out var obs);
+                bool wasNowPlaying = exists && obs!.WasNowPlaying;
+                bool transitionedToNowPlaying = seg.NowPlaying && (!exists || !wasNowPlaying);
+
+                if (!exists) {
+                    obs = new TrackTimingObservation();
+                    trackObservations[key] = obs;
+                }
+                obs!.LastSeenUtc = currFetchUtc;
+
+                if (transitionedToNowPlaying && hasRecentPrevPoll) {
+                    obs.ObservedStartUtc = midpointUtc;
+                    obs.ObservedEndUtc = null;
+
+                    if (broadcastStart.HasValue && seg.OffsetStart.HasValue && seg.OffsetStart.Value >= 0) {
+                        var rawStart = broadcastStart.Value.AddSeconds(seg.OffsetStart.Value);
+                        double obsMin = (prevFetchUtc!.Value - rawStart).TotalSeconds;
+                        double obsMax = (currFetchUtc - rawStart).TotalSeconds;
+
+                        if (obsMin >= -120 && obsMax <= 1800) {
+                            if (driftFromLiveObservation && calibratedDriftMinSec.HasValue && calibratedDriftMaxSec.HasValue) {
+                                double interMin = Math.Max(calibratedDriftMinSec.Value, obsMin);
+                                double interMax = Math.Min(calibratedDriftMaxSec.Value, obsMax);
+                                if (interMin <= interMax + 5.0) {
+                                    calibratedDriftMinSec = Math.Min(interMin, interMax);
+                                    calibratedDriftMaxSec = Math.Max(interMin, interMax);
+                                } else {
+                                    calibratedDriftMinSec = obsMin;
+                                    calibratedDriftMaxSec = obsMax;
+                                }
+                            } else {
+                                calibratedDriftMinSec = obsMin;
+                                calibratedDriftMaxSec = obsMax;
+                            }
+                            calibratedDriftSec = (calibratedDriftMinSec.Value + calibratedDriftMaxSec.Value) / 2.0;
+                            driftFromLiveObservation = true;
+                            logger?.Log($"[BbcSounds] Calibrated live drift for {station.StationId}: {calibratedDriftSec.Value:F1}s (track '{seg.TrackTitle}')");
+                        }
+                    }
+                } else if (exists && wasNowPlaying && !seg.NowPlaying && hasRecentPrevPoll) {
+                    obs.ObservedEndUtc = midpointUtc;
+                }
+
+                obs.WasNowPlaying = seg.NowPlaying;
+            }
+
+            foreach (var kvp in trackObservations) {
+                if (!currentSegmentKeys.Contains(kvp.Key) && kvp.Value.WasNowPlaying && hasRecentPrevPoll) {
+                    kvp.Value.ObservedEndUtc ??= midpointUtc;
+                    kvp.Value.WasNowPlaying = false;
+                }
+            }
+
+            if (!driftFromLiveObservation && broadcastStart.HasValue && calibratedDriftSec == null) {
+                var samples = new List<double>();
+                foreach (var seg in liveState.RecentMusicSegments) {
+                    if (seg.NowPlaying || !seg.OffsetEnd.HasValue) {
+                        continue;
+                    }
+                    var minutesAgo = ParseMinutesAgoLabel(seg.OffsetLabel);
+                    if (!minutesAgo.HasValue) {
+                        continue;
+                    }
+                    var rawEnd = broadcastStart.Value.AddSeconds(seg.OffsetEnd.Value);
+                    double estDrift = (currFetchUtc - rawEnd).TotalSeconds - (minutesAgo.Value * 60.0);
+                    if (estDrift >= -120 && estDrift <= 1800) {
+                        samples.Add(estDrift);
+                    }
+                }
+
+                if (samples.Count > 0) {
+                    samples.Sort();
+                    int mid = samples.Count / 2;
+                    double labelMedian = samples.Count % 2 == 1
+                        ? samples[mid]
+                        : (samples[mid - 1] + samples[mid]) / 2.0;
+
+                    var np = liveState.CurrentTrack;
+                    if (np != null && np.OffsetStart.HasValue && np.OffsetStart.Value >= 0) {
+                        var npRawStart = broadcastStart.Value.AddSeconds(np.OffsetStart.Value);
+                        double maxAllowedDrift = (currFetchUtc - npRawStart).TotalSeconds;
+                        double? minAllowedDrift = (np.OffsetEnd.HasValue && np.OffsetEnd.Value > np.OffsetStart.Value)
+                            ? (currFetchUtc - broadcastStart.Value.AddSeconds(np.OffsetEnd.Value)).TotalSeconds - 15.0
+                            : null;
+
+                        if (maxAllowedDrift >= -120 && maxAllowedDrift <= 1800) {
+                            labelMedian = Math.Min(labelMedian, maxAllowedDrift);
+                            if (minAllowedDrift.HasValue && minAllowedDrift.Value <= maxAllowedDrift) {
+                                labelMedian = Math.Max(labelMedian, minAllowedDrift.Value);
+                            }
+                        }
+
+                        if (Math.Abs(labelMedian) <= 30.0 && (!minAllowedDrift.HasValue || minAllowedDrift.Value <= 0.0) && maxAllowedDrift >= 0.0) {
+                            labelMedian = 0.0;
+                        }
+                    } else if (Math.Abs(labelMedian) <= 30.0) {
+                        labelMedian = 0.0;
+                    }
+
+                    calibratedDriftSec = labelMedian;
+                    if (Math.Abs(labelMedian) > 1.0) {
+                        logger?.Log($"[BbcSounds] Estimated cold-start drift for {station.StationId}: {labelMedian:F1}s");
+                    }
+                }
+            }
+
+            lastProcessedFetchUtc = currFetchUtc;
+            PruneTrackObservations(currFetchUtc);
+        }
+
+        private bool TryGetTrackAirWindow(
+            BbcLiveSegmentInfo seg,
+            DateTime? broadcastStart,
+            DateTime nowUtc,
+            out DateTime airStartUtc,
+            out DateTime? airEndUtc) {
+            trackObservations.TryGetValue(GetSegmentKey(seg), out var obs);
+
+            if (broadcastStart.HasValue && seg.OffsetStart.HasValue && seg.OffsetStart.Value >= 0) {
+                double drift = calibratedDriftSec ?? 0.0;
+                var candidateStart = broadcastStart.Value.AddSeconds(seg.OffsetStart.Value + drift);
+                DateTime? candidateEnd = null;
+                if (seg.OffsetEnd.HasValue && seg.OffsetEnd.Value > seg.OffsetStart.Value) {
+                    candidateEnd = broadcastStart.Value.AddSeconds(seg.OffsetEnd.Value + drift);
+                } else if (seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
+                    candidateEnd = candidateStart.AddSeconds(seg.DurationSeconds.Value);
+                }
+
+                bool fallThroughToObserved = false;
+                if (obs?.ObservedStartUtc != null && Math.Abs((candidateStart - obs.ObservedStartUtc.Value).TotalSeconds) > 30.0) {
+                    candidateStart = obs.ObservedStartUtc.Value;
+                    candidateEnd = seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0
+                        ? candidateStart.AddSeconds(seg.DurationSeconds.Value)
+                        : null;
+                } else if (seg.NowPlaying && candidateEnd.HasValue && candidateEnd.Value < nowUtc.AddSeconds(-15)) {
+                    fallThroughToObserved = true;
+                }
+
+                if (!fallThroughToObserved && candidateStart <= nowUtc.AddSeconds(30) && (nowUtc - candidateStart) <= TimeSpan.FromHours(2)) {
+                    if (obs?.ObservedEndUtc != null && obs.ObservedEndUtc.Value > candidateStart && (!candidateEnd.HasValue || obs.ObservedEndUtc.Value < candidateEnd.Value)) {
+                        candidateEnd = obs.ObservedEndUtc.Value;
+                    }
+                    airStartUtc = candidateStart;
+                    airEndUtc = candidateEnd;
+                    return true;
+                }
+            }
+
+            if (obs?.ObservedStartUtc != null) {
+                airStartUtc = obs.ObservedStartUtc.Value;
+                airEndUtc = obs.ObservedEndUtc ?? (seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0
+                    ? airStartUtc.AddSeconds(seg.DurationSeconds.Value)
+                    : null);
+                if (airEndUtc.HasValue && airEndUtc.Value <= airStartUtc && seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
+                    airEndUtc = airStartUtc.AddSeconds(seg.DurationSeconds.Value);
+                }
+                return true;
+            }
+
+            airStartUtc = default;
+            airEndUtc = null;
+            return false;
+        }
+
+        private bool SelectActiveTrackForDelay(
             BbcLiveState? liveState,
             DateTime nowUtc,
             TimeSpan delay,
@@ -538,43 +795,29 @@ namespace AMWin_RichPresence {
             var startTolerance = delay == TimeSpan.Zero ? TimeSpan.FromSeconds(15) : TimeSpan.Zero;
 
             // Pass 1: Match the music segment active at (nowUtc - delay)
-            if (broadcastStart.HasValue) {
-                foreach (var seg in liveState.RecentMusicSegments) {
-                    if (seg.OffsetStart == null || seg.OffsetStart.Value < 0) {
-                        continue;
-                    }
+            foreach (var seg in liveState.RecentMusicSegments) {
+                if (!TryGetTrackAirWindow(seg, broadcastStart, nowUtc, out var airStart, out var airEnd)) {
+                    continue;
+                }
 
-                    var segStart = broadcastStart.Value.AddSeconds(seg.OffsetStart.Value);
-                    DateTime? segEnd = null;
-                    if (seg.OffsetEnd.HasValue && seg.OffsetEnd.Value > seg.OffsetStart.Value) {
-                        segEnd = broadcastStart.Value.AddSeconds(seg.OffsetEnd.Value);
-                    } else if (seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
-                        segEnd = segStart.AddSeconds(seg.DurationSeconds.Value);
-                    }
+                bool isActiveAtDelayedTime = airStart <= effectiveLiveUtc + startTolerance
+                    && (airEnd.HasValue
+                        ? effectiveLiveUtc < airEnd.Value
+                        : (seg.NowPlaying && (effectiveLiveUtc - airStart) < TimeSpan.FromHours(1)));
 
-                    if (segStart > nowUtc.AddSeconds(30) || (nowUtc - segStart) > TimeSpan.FromHours(2)) {
-                        continue;
+                if (isActiveAtDelayedTime) {
+                    selectedTrack = seg;
+                    var shiftedStart = airStart + delay;
+                    if (shiftedStart > nowUtc) {
+                        shiftedStart = nowUtc;
                     }
-
-                    bool isActiveAtDelayedTime = segStart <= effectiveLiveUtc + startTolerance
-                        && (segEnd.HasValue
-                            ? effectiveLiveUtc < segEnd.Value
-                            : (seg.NowPlaying && (effectiveLiveUtc - segStart) < TimeSpan.FromHours(1)));
-
-                    if (isActiveAtDelayedTime) {
-                        selectedTrack = seg;
-                        var shiftedStart = segStart + delay;
-                        if (shiftedStart > nowUtc) {
-                            shiftedStart = nowUtc;
-                        }
-                        DateTime? shiftedEnd = segEnd.HasValue ? segEnd.Value + delay : null;
-                        if (shiftedEnd.HasValue && shiftedEnd.Value <= shiftedStart && seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
-                            shiftedEnd = shiftedStart.AddSeconds(seg.DurationSeconds.Value);
-                        }
-                        realStartUtc = shiftedStart;
-                        realEndUtc = shiftedEnd;
-                        return true;
+                    DateTime? shiftedEnd = airEnd.HasValue ? airEnd.Value + delay : null;
+                    if (shiftedEnd.HasValue && shiftedEnd.Value <= shiftedStart && seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
+                        shiftedEnd = shiftedStart.AddSeconds(seg.DurationSeconds.Value);
                     }
+                    realStartUtc = shiftedStart;
+                    realEndUtc = shiftedEnd;
+                    return true;
                 }
             }
 
@@ -584,15 +827,27 @@ namespace AMWin_RichPresence {
                 return false;
             }
 
-            if (broadcastStart.HasValue && np.OffsetStart.HasValue && np.OffsetStart.Value >= 0) {
-                var npStart = broadcastStart.Value.AddSeconds(np.OffsetStart.Value);
-                if (delay > TimeSpan.Zero && npStart > effectiveLiveUtc && npStart <= nowUtc.AddSeconds(30)) {
-                    return false;
-                }
+            if (TryGetTrackAirWindow(np, broadcastStart, nowUtc, out var npAirStart, out _)
+                && delay > TimeSpan.Zero
+                && npAirStart > effectiveLiveUtc
+                && npAirStart <= nowUtc.AddSeconds(30)) {
+                return false;
             }
 
             // Pass 3: Fallback for unanchored or drifted broadcasts (e.g. pre-recorded/news-delayed shows)
             selectedTrack = np;
+            if (TryGetTrackAirWindow(np, broadcastStart, nowUtc, out var fbAirStart, out var fbAirEnd)) {
+                var shiftedStart = fbAirStart + delay;
+                if (shiftedStart > nowUtc) {
+                    shiftedStart = nowUtc;
+                }
+                DateTime? shiftedEnd = fbAirEnd.HasValue ? fbAirEnd.Value + delay : null;
+                if (shiftedEnd.HasValue && shiftedEnd.Value <= shiftedStart && np.DurationSeconds.HasValue && np.DurationSeconds.Value > 0) {
+                    shiftedEnd = shiftedStart.AddSeconds(np.DurationSeconds.Value);
+                }
+                realStartUtc = shiftedStart;
+                realEndUtc = shiftedEnd;
+            }
             return true;
         }
 
@@ -660,6 +915,20 @@ namespace AMWin_RichPresence {
             lastLiveStation = null;
             currentTrackStartedUtc = null;
             lastMatchedSessionLog = null;
+            trackedBroadcastKey = null;
+            lastProcessedFetchUtc = null;
+            trackObservations.Clear();
+            calibratedDriftMinSec = null;
+            calibratedDriftMaxSec = null;
+            calibratedDriftSec = null;
+            driftFromLiveObservation = false;
+        }
+
+        private class TrackTimingObservation {
+            public DateTime? ObservedStartUtc { get; set; }
+            public DateTime? ObservedEndUtc { get; set; }
+            public bool WasNowPlaying { get; set; }
+            public DateTime LastSeenUtc { get; set; }
         }
 
         private readonly struct TimelineInfo {

@@ -73,6 +73,13 @@ namespace AMWin_RichPresence {
             if (CoverArtUrl != null) {
                 str += $"\n| Album art: {CoverArtUrl}";
             }
+            if (PlaybackStart != null) {
+                if (PlaybackEnd != null) {
+                    str += $"\n| Timestamps: {PlaybackStart.Value:HH:mm:ss} - {PlaybackEnd.Value:HH:mm:ss} UTC";
+                } else {
+                    str += $"\n| Timestamps: {PlaybackStart.Value:HH:mm:ss} UTC";
+                }
+            }
             return str;
         }
         public void Print() {
@@ -334,7 +341,8 @@ namespace AMWin_RichPresence {
 
             int? currentTime = null;
             int? remainingDuration = null;
-                
+            bool hasVisibleTimestamps = false;
+
             var currentTimeElement = songFieldsPanel?.FindFirstChild(cf => cf.ByAutomationId("CurrentTime"));
             var remainingDurationElement = songFieldsPanel?.FindFirstChild(cf => cf.ByAutomationId("Duration"));
 
@@ -343,11 +351,17 @@ namespace AMWin_RichPresence {
                 currentTime = ParseTimeString(currentTimeElement!.Name);
                 remainingDuration = ParseTimeString(remainingDurationElement!.Name);
 
-                currentSong.PlaybackStart = DateTime.UtcNow - new TimeSpan(0, 0, currentTime ?? 0);
-                currentSong.PlaybackEnd = DateTime.UtcNow + new TimeSpan(0, 0, remainingDuration ?? 0);
+                if (currentTime != null && remainingDuration != null) {
+                    currentSong.CurrentTime = currentTime;
+                    currentSong.PlaybackStart = DateTime.UtcNow - new TimeSpan(0, 0, currentTime.Value);
+                    currentSong.PlaybackEnd = DateTime.UtcNow + new TimeSpan(0, 0, remainingDuration.Value);
+                    hasVisibleTimestamps = true;
+                }
             }
 
-            UpdateTimestampsFromDuration(songProgressPercent);
+            if (!hasVisibleTimestamps) {
+                UpdateTimestampsFromDuration(songProgressPercent);
+            }
 
             bool needsWebScrape =
                 (currentSong.SongDuration == null && webReqFails.SongDuration < webReqFails.MaxFails)
@@ -363,7 +377,7 @@ namespace AMWin_RichPresence {
 
                 // potentially slow HTTP request — wait up to 2s and cancel delay timer on early completion
                 using var delayCts = new CancellationTokenSource();
-                var scrapeTask = DoWebScrapes(webScraper, songProgressPercent);
+                var scrapeTask = DoWebScrapes(webScraper, songProgressPercent, hasVisibleTimestamps);
                 var delayTask = Task.Delay(2000, delayCts.Token);
                 if (await Task.WhenAny(scrapeTask, delayTask) == scrapeTask) {
                     delayCts.Cancel();
@@ -384,14 +398,18 @@ namespace AMWin_RichPresence {
         }
 
 
-        private async Task DoWebScrapes(AppleMusicWebScraper webScraper, double songProgressPercent) {
-            if (currentSong == null) {
+        private async Task DoWebScrapes(AppleMusicWebScraper webScraper, double songProgressPercent, bool hasVisibleTimestamps = false) {
+            var targetSong = currentSong;
+            if (targetSong == null) {
                 return;
             }
 
             // web query for song duration if we don't have it
-            if (currentSong.SongDuration == null && webReqFails.SongDuration < webReqFails.MaxFails) {
+            if (targetSong.SongDuration == null && webReqFails.SongDuration < webReqFails.MaxFails) {
                 var result = await webScraper.GetSongDuration();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result == null) {
                     webReqFails.SongDuration++;
                     if (webReqFails.SongDuration == webReqFails.MaxFails) {
@@ -400,17 +418,22 @@ namespace AMWin_RichPresence {
                 } else {
                     webReqFails.SongDuration = 0;
                 }
-                currentSong.SongDuration = ParseTimeString(result);
+                targetSong.SongDuration = ParseTimeString(result);
             }
 
-            UpdateTimestampsFromDuration(songProgressPercent);
+            if (!hasVisibleTimestamps) {
+                UpdateTimestampsFromDuration(songProgressPercent);
+            }
 
             // ================================================
             //  Get song cover art  
             // ------------------------------------------------
 
-            if (currentSong.CoverArtUrl == null && webReqFails.AlbumArt<webReqFails.MaxFails) {
+            if (targetSong.CoverArtUrl == null && webReqFails.AlbumArt<webReqFails.MaxFails) {
                 var result = await webScraper.GetAlbumArtUrl();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result == null) {
                     webReqFails.AlbumArt++;
                     if (webReqFails.AlbumArt == webReqFails.MaxFails) {
@@ -419,15 +442,18 @@ namespace AMWin_RichPresence {
                 } else {
                     webReqFails.AlbumArt = 0;
                 }
-                currentSong.CoverArtUrl = result;
+                targetSong.CoverArtUrl = result;
             }
 
             // ================================================
             //  Get song artists, as a list
             // ------------------------------------------------
 
-            if (currentSong.ArtistList == null && webReqFails.ArtistList < webReqFails.MaxFails) {
+            if (targetSong.ArtistList == null && webReqFails.ArtistList < webReqFails.MaxFails) {
                 var result = await webScraper.GetArtistList();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result.Count == 0) {
                     webReqFails.ArtistList++;
                     if (webReqFails.ArtistList == webReqFails.MaxFails) {
@@ -436,9 +462,9 @@ namespace AMWin_RichPresence {
                 } else {
                     webReqFails.ArtistList = 0;
                 }
-                currentSong.ArtistList = result;
-                if (currentSong.ArtistList.Count == 0) {
-                    currentSong.ArtistList = null;
+                targetSong.ArtistList = result;
+                if (targetSong.ArtistList.Count == 0) {
+                    targetSong.ArtistList = null;
                 }
 
             }
@@ -447,8 +473,11 @@ namespace AMWin_RichPresence {
             // Get music url
             // ------------------------------------------------
 
-            if (currentSong.SongUrl == null && webReqFails.SongUrl < webReqFails.MaxFails) {
+            if (targetSong.SongUrl == null && webReqFails.SongUrl < webReqFails.MaxFails) {
                 var result = await webScraper.GetSongUrl();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result == null) {
                     webReqFails.SongUrl++;
                     if (webReqFails.SongUrl == webReqFails.MaxFails) {
@@ -457,15 +486,18 @@ namespace AMWin_RichPresence {
                 } else {
                     webReqFails.SongUrl = 0;
                 }
-                currentSong.SongUrl = result;
+                targetSong.SongUrl = result;
             }
 
             // ================================================
             // Get artist url
             // ------------------------------------------------
 
-            if (currentSong.ArtistUrl == null && webReqFails.ArtistUrl < webReqFails.MaxFails) {
+            if (targetSong.ArtistUrl == null && webReqFails.ArtistUrl < webReqFails.MaxFails) {
                 var result = await webScraper.GetArtistUrl();
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result == null) {
                     webReqFails.ArtistUrl++;
                     if (webReqFails.ArtistUrl == webReqFails.MaxFails) {
@@ -474,18 +506,21 @@ namespace AMWin_RichPresence {
                 } else {
                     webReqFails.ArtistUrl = 0;
                 }
-                currentSong.ArtistUrl = result;
+                targetSong.ArtistUrl = result;
             }
 
             // ================================================
             // Get lyrics
             // ------------------------------------------------
 
-            if (!currentSong.LyricsSearched && AMWin_RichPresence.Properties.Settings.Default.EnableSyncLyrics) {
-                currentSong.LyricsSearched = true;
-                var result = await lrclibClient.GetSyncedLyrics(currentSong.SongName, currentSong.SongArtist, currentSong.SongDuration);
+            if (!targetSong.LyricsSearched && AMWin_RichPresence.Properties.Settings.Default.EnableSyncLyrics) {
+                targetSong.LyricsSearched = true;
+                var result = await lrclibClient.GetSyncedLyrics(targetSong.SongName, targetSong.SongArtist, targetSong.SongDuration);
+                if (!ReferenceEquals(currentSong, targetSong)) {
+                    return;
+                }
                 if (result != null) {
-                    currentSong.SyncedLyrics = result.Lyrics;
+                    targetSong.SyncedLyrics = result.Lyrics;
                 }
             }
         }
