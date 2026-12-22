@@ -895,5 +895,23 @@ namespace AMWin_RichPresence.Properties {
                 return ResourceManager.GetString("Settings_BbcSounds_DiscordClientId_Error", resourceCulture);
             }
         }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Live stream delay:.
+        /// </summary>
+        public static string Settings_BbcSounds_StreamDelay {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StreamDelay", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Compensate for BBC Sounds web streaming lag behind live broadcast. Shifts track switches and song timestamps to match what you hear..
+        /// </summary>
+        public static string Settings_BbcSounds_StreamDelay_Description {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StreamDelay_Description", resourceCulture);
+            }
+        }
     }
 }

@@ -34,6 +34,7 @@ namespace AMWin_RichPresence {
     internal class BbcLiveState {
         public required BbcStationInfo Station { get; init; }
         public BbcLiveSegmentInfo? CurrentTrack { get; init; }
+        public IReadOnlyList<BbcLiveSegmentInfo> RecentMusicSegments { get; init; } = [];
         public BbcLiveBroadcastInfo? CurrentBroadcast { get; init; }
         public DateTime FetchedAtUtc { get; init; }
     }
@@ -221,14 +222,16 @@ namespace AMWin_RichPresence {
 
             try {
                 using var cts = new CancellationTokenSource(RequestTimeout);
-                var segmentTask = FetchLatestMusicSegmentAsync(station.StationId, cts.Token);
+                var segmentsTask = FetchRecentMusicSegmentsAsync(station.StationId, cts.Token);
                 var broadcastTask = FetchCurrentBroadcastAsync(station.StationId, cts.Token);
 
-                await Task.WhenAll(segmentTask, broadcastTask);
+                await Task.WhenAll(segmentsTask, broadcastTask);
 
+                var segments = segmentsTask.Result;
                 var state = new BbcLiveState {
                     Station = station,
-                    CurrentTrack = segmentTask.Result,
+                    CurrentTrack = segments.FirstOrDefault(s => s.NowPlaying),
+                    RecentMusicSegments = segments,
                     CurrentBroadcast = broadcastTask.Result,
                     FetchedAtUtc = now
                 };
@@ -243,7 +246,8 @@ namespace AMWin_RichPresence {
             }
         }
 
-        private async Task<BbcLiveSegmentInfo?> FetchLatestMusicSegmentAsync(string stationId, CancellationToken ct) {
+        private async Task<List<BbcLiveSegmentInfo>> FetchRecentMusicSegmentsAsync(string stationId, CancellationToken ct) {
+            var segments = new List<BbcLiveSegmentInfo>();
             try {
                 var encodedId = Uri.EscapeDataString(stationId);
                 var json = await GetJsonWithFallbackAsync(
@@ -253,12 +257,12 @@ namespace AMWin_RichPresence {
                     "BbcSegments");
 
                 if (json == null) {
-                    return null;
+                    return segments;
                 }
 
                 using (json) {
                     if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) {
-                        return null;
+                        return segments;
                     }
 
                     foreach (var item in data.EnumerateArray()) {
@@ -278,10 +282,6 @@ namespace AMWin_RichPresence {
                             offsetEnd = GetInt(offset, "end");
                         }
 
-                        if (!nowPlaying) {
-                            continue;
-                        }
-
                         string? primary = null;
                         string? secondary = null;
                         string? tertiary = null;
@@ -299,7 +299,7 @@ namespace AMWin_RichPresence {
                             ? offsetEnd.Value - offsetStart.Value
                             : null;
 
-                        return new BbcLiveSegmentInfo {
+                        segments.Add(new BbcLiveSegmentInfo {
                             Artist = primary?.Trim() ?? "",
                             TrackTitle = secondary?.Trim() ?? "",
                             TertiaryTitle = tertiary?.Trim(),
@@ -307,15 +307,15 @@ namespace AMWin_RichPresence {
                             DurationSeconds = duration,
                             OffsetStart = offsetStart,
                             OffsetEnd = offsetEnd,
-                            NowPlaying = true
-                        };
+                            NowPlaying = nowPlaying
+                        });
                     }
                 }
             } catch (Exception ex) {
                 logger?.Log($"[BbcSoundsApi] Segment fetch failed for {stationId}: {ex.Message}");
             }
 
-            return null;
+            return segments;
         }
 
         private async Task<BbcLiveBroadcastInfo?> FetchCurrentBroadcastAsync(string stationId, CancellationToken ct) {

@@ -213,7 +213,7 @@ internal class AppleMusicDiscordClient {
         if (useStationStatusFallback) {
             statusDisplay = StatusDisplayType.State;
             rawDetails = amInfo.IsMusicTrack && !string.IsNullOrWhiteSpace(amInfo.SongArtist)
-                ? $"{amInfo.SongName} \u2014 {amInfo.SongArtist}"
+                ? $"{amInfo.SongName} - {amInfo.SongArtist}"
                 : (!string.IsNullOrWhiteSpace(amInfo.ShowName) ? amInfo.ShowName! : amInfo.SongName);
             rawState = stationLabel;
         } else {
@@ -240,7 +240,7 @@ internal class AppleMusicDiscordClient {
             if (!string.IsNullOrWhiteSpace(amInfo.StationName)
                 && !string.IsNullOrWhiteSpace(amInfo.ShowName)
                 && !string.Equals(amInfo.ShowName, rawDetails, StringComparison.OrdinalIgnoreCase)) {
-                largeImageText = $"{amInfo.StationName} \u2014 {amInfo.ShowName}";
+                largeImageText = $"{amInfo.StationName} - {amInfo.ShowName}";
             } else if (!string.IsNullOrWhiteSpace(amInfo.StationName)
                 && !string.Equals(amInfo.StationName, rawState, StringComparison.OrdinalIgnoreCase)) {
                 largeImageText = amInfo.StationName!;

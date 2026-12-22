@@ -162,13 +162,17 @@ namespace AMWin_RichPresence {
             var stationLogo = liveState?.CurrentBroadcast?.StationLogoUrl;
             var liveUrl = string.Format(Constants.BbcSoundsLiveUrlFormat, station.StationId);
 
-            if (liveState?.CurrentTrack != null) {
-                var track = liveState.CurrentTrack;
+            int delaySeconds = Math.Clamp(Properties.Settings.Default.BbcSoundsStreamDelaySeconds, 0, 600);
+            var delay = TimeSpan.FromSeconds(delaySeconds);
+            var nowUtc = DateTime.UtcNow;
+
+            if (SelectActiveTrackForDelay(liveState, nowUtc, delay, out var activeTrack, out var realStartUtc, out var realEndUtc)
+                && activeTrack != null) {
                 var newInfo = new AppleMusicInfo(
-                    track.TrackTitle,
-                    $"{track.Artist} \u2014 {station.DisplayName}",
+                    activeTrack.TrackTitle,
+                    $"{activeTrack.Artist} \u2014 {station.DisplayName}",
                     station.DisplayName,
-                    track.Artist) {
+                    activeTrack.Artist) {
                     Source = MediaSourceType.BbcSounds,
                     IsMusicTrack = true,
                     IsLive = true,
@@ -178,12 +182,12 @@ namespace AMWin_RichPresence {
                     ShowName = showName,
                     IsPaused = match.IsPaused,
                     SongUrl = liveUrl,
-                    SongDuration = track.DurationSeconds,
-                    CoverArtUrl = track.ArtworkUrl ?? broadcastArtwork
+                    SongDuration = activeTrack.DurationSeconds,
+                    CoverArtUrl = activeTrack.ArtworkUrl ?? broadcastArtwork
                 };
 
                 if (currentSong != newInfo) {
-                    currentTrackStartedUtc = DateTime.UtcNow;
+                    currentTrackStartedUtc = nowUtc;
                     coverArtFails = 0;
                     durationFails = 0;
                     currentSong = newInfo;
@@ -191,20 +195,19 @@ namespace AMWin_RichPresence {
                     currentSong.IsPaused = match.IsPaused;
                     currentSong.ShowName = showName;
                     currentSong.StationLogoUrl ??= stationLogo;
-                    currentSong.SongDuration ??= track.DurationSeconds;
-                    currentSong.CoverArtUrl ??= track.ArtworkUrl ?? broadcastArtwork;
+                    currentSong.SongDuration ??= activeTrack.DurationSeconds;
+                    currentSong.CoverArtUrl ??= activeTrack.ArtworkUrl ?? broadcastArtwork;
                 }
 
                 await EnrichLiveTrackAsync(broadcastArtwork);
 
                 if (!match.IsPaused) {
-                    var nowUtc = DateTime.UtcNow;
-                    if (TryComputeTrackWindow(liveState.CurrentBroadcast, track, nowUtc, out var realStart, out var realEnd)) {
-                        currentSong.PlaybackStart = realStart;
-                        currentSong.PlaybackEnd = realEnd ?? (currentSong.SongDuration != null
-                            ? realStart.AddSeconds(currentSong.SongDuration.Value)
+                    if (realStartUtc != null) {
+                        currentSong.PlaybackStart = realStartUtc;
+                        currentSong.PlaybackEnd = realEndUtc ?? (currentSong.SongDuration != null
+                            ? realStartUtc.Value.AddSeconds(currentSong.SongDuration.Value)
                             : null);
-                        currentSong.CurrentTime = (int)Math.Max(0, (nowUtc - realStart).TotalSeconds);
+                        currentSong.CurrentTime = (int)Math.Max(0, (nowUtc - realStartUtc.Value).TotalSeconds);
                     } else if (currentTrackStartedUtc != null) {
                         currentSong.PlaybackStart = currentTrackStartedUtc;
                         currentSong.PlaybackEnd = currentSong.SongDuration != null
@@ -248,12 +251,11 @@ namespace AMWin_RichPresence {
                 CoverArtUrl = broadcastArtwork ?? stationLogo
             };
 
-            if (!match.IsPaused
-                && liveState?.CurrentBroadcast?.StartUtc != null
-                && liveState.CurrentBroadcast.EndUtc != null
-                && liveState.CurrentBroadcast.EndUtc > DateTime.UtcNow) {
-                talkInfo.PlaybackStart = liveState.CurrentBroadcast.StartUtc;
-                talkInfo.PlaybackEnd = liveState.CurrentBroadcast.EndUtc;
+            var showStart = liveState?.CurrentBroadcast?.StartUtc?.Add(delay);
+            var showEnd = liveState?.CurrentBroadcast?.EndUtc?.Add(delay);
+            if (!match.IsPaused && showStart != null && showEnd != null && showStart <= nowUtc && showEnd > nowUtc) {
+                talkInfo.PlaybackStart = showStart;
+                talkInfo.PlaybackEnd = showEnd;
             }
 
             currentTrackStartedUtc = null;
@@ -486,46 +488,81 @@ namespace AMWin_RichPresence {
             return (webCatalogPids, standaloneBbcPids, bbcWindowTitles);
         }
 
-        private static bool TryComputeTrackWindow(
-            BbcLiveBroadcastInfo? broadcast,
-            BbcLiveSegmentInfo track,
+        private static bool SelectActiveTrackForDelay(
+            BbcLiveState? liveState,
             DateTime nowUtc,
-            out DateTime startUtc,
-            out DateTime? endUtc) {
-            startUtc = default;
-            endUtc = null;
+            TimeSpan delay,
+            out BbcLiveSegmentInfo? selectedTrack,
+            out DateTime? realStartUtc,
+            out DateTime? realEndUtc) {
+            selectedTrack = null;
+            realStartUtc = null;
+            realEndUtc = null;
 
-            if (broadcast?.StartUtc == null || track.OffsetStart == null || track.OffsetStart.Value < 0) {
+            if (liveState == null || liveState.RecentMusicSegments.Count == 0) {
                 return false;
             }
 
-            var calcStart = broadcast.StartUtc.Value.AddSeconds(track.OffsetStart.Value);
-            DateTime? calcEnd = null;
-            if (track.OffsetEnd.HasValue && track.OffsetEnd.Value > track.OffsetStart.Value) {
-                calcEnd = broadcast.StartUtc.Value.AddSeconds(track.OffsetEnd.Value);
-            } else if (track.DurationSeconds.HasValue && track.DurationSeconds.Value > 0) {
-                calcEnd = calcStart.AddSeconds(track.DurationSeconds.Value);
-            }
+            var broadcastStart = liveState.CurrentBroadcast?.StartUtc;
+            var effectiveLiveUtc = nowUtc - delay;
+            var startTolerance = delay == TimeSpan.Zero ? TimeSpan.FromSeconds(15) : TimeSpan.Zero;
 
-            if (calcStart > nowUtc.AddSeconds(30)) {
-                return false;
-            }
-            if ((nowUtc - calcStart) > TimeSpan.FromHours(2)) {
-                return false;
-            }
-            if (calcEnd.HasValue && calcEnd.Value <= nowUtc.AddSeconds(-15)) {
-                return false;
-            }
+            // Pass 1: Match the music segment active at (nowUtc - delay)
+            if (broadcastStart.HasValue) {
+                foreach (var seg in liveState.RecentMusicSegments) {
+                    if (seg.OffsetStart == null || seg.OffsetStart.Value < 0) {
+                        continue;
+                    }
 
-            if (calcStart > nowUtc) {
-                calcStart = nowUtc;
-                if (calcEnd.HasValue && calcEnd.Value <= calcStart && track.DurationSeconds.HasValue && track.DurationSeconds.Value > 0) {
-                    calcEnd = calcStart.AddSeconds(track.DurationSeconds.Value);
+                    var segStart = broadcastStart.Value.AddSeconds(seg.OffsetStart.Value);
+                    DateTime? segEnd = null;
+                    if (seg.OffsetEnd.HasValue && seg.OffsetEnd.Value > seg.OffsetStart.Value) {
+                        segEnd = broadcastStart.Value.AddSeconds(seg.OffsetEnd.Value);
+                    } else if (seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
+                        segEnd = segStart.AddSeconds(seg.DurationSeconds.Value);
+                    }
+
+                    if (segStart > nowUtc.AddSeconds(30) || (nowUtc - segStart) > TimeSpan.FromHours(2)) {
+                        continue;
+                    }
+
+                    bool isActiveAtDelayedTime = segStart <= effectiveLiveUtc + startTolerance
+                        && (segEnd.HasValue
+                            ? effectiveLiveUtc < segEnd.Value
+                            : (seg.NowPlaying && (effectiveLiveUtc - segStart) < TimeSpan.FromHours(1)));
+
+                    if (isActiveAtDelayedTime) {
+                        selectedTrack = seg;
+                        var shiftedStart = segStart + delay;
+                        if (shiftedStart > nowUtc) {
+                            shiftedStart = nowUtc;
+                        }
+                        DateTime? shiftedEnd = segEnd.HasValue ? segEnd.Value + delay : null;
+                        if (shiftedEnd.HasValue && shiftedEnd.Value <= shiftedStart && seg.DurationSeconds.HasValue && seg.DurationSeconds.Value > 0) {
+                            shiftedEnd = shiftedStart.AddSeconds(seg.DurationSeconds.Value);
+                        }
+                        realStartUtc = shiftedStart;
+                        realEndUtc = shiftedEnd;
+                        return true;
+                    }
                 }
             }
 
-            startUtc = calcStart;
-            endUtc = calcEnd;
+            // Pass 2: If a live now_playing track started less than `delay` seconds ago, wait for it
+            var np = liveState.CurrentTrack;
+            if (np == null) {
+                return false;
+            }
+
+            if (broadcastStart.HasValue && np.OffsetStart.HasValue && np.OffsetStart.Value >= 0) {
+                var npStart = broadcastStart.Value.AddSeconds(np.OffsetStart.Value);
+                if (delay > TimeSpan.Zero && npStart > effectiveLiveUtc && npStart <= nowUtc.AddSeconds(30)) {
+                    return false;
+                }
+            }
+
+            // Pass 3: Fallback for unanchored or drifted broadcasts (e.g. pre-recorded/news-delayed shows)
+            selectedTrack = np;
             return true;
         }
 

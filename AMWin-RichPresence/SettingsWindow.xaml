@@ -157,6 +157,26 @@
                                             Margin="40 0 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
                                             Text="{x:Static properties:Localisation.Settings_BbcSounds_ScrobbleMusic_Description}"/>
 
+                                        <StackPanel Orientation="Horizontal" Margin="0 0 0 2">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Text="{x:Static properties:Localisation.Settings_BbcSounds_StreamDelay}"/>
+                                            <TextBox
+                                                x:Name="TextBox_BbcSoundsStreamDelay"
+                                                Width="60" Margin="10 0 7 0" Padding="7 5 7 5"
+                                                HorizontalContentAlignment="Right"
+                                                MaxLines="1" MaxLength="4"
+                                                IsEnabled="{Binding IsChecked, ElementName=CheckBox_EnableBbcSounds}"
+                                                LostFocus="TextBox_BbcSoundsStreamDelay_LostFocus"
+                                                KeyDown="TextBox_BbcSoundsStreamDelay_KeyDown"/>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Text="{x:Static properties:Localisation.Settings_TimeUnitSeconds}"/>
+                                        </StackPanel>
+                                        <TextBlock
+                                            Margin="0 5 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_StreamDelay_Description}"/>
+
                                         <TextBlock
                                             VerticalAlignment="Center"
                                             Text="{x:Static properties:Localisation.Settings_BbcSounds_DiscordClientId}"/>

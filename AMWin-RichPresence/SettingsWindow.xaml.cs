@@ -39,6 +39,7 @@ namespace AMWin_RichPresence {
 
             Image_GitHub.Source = new BitmapImage(new Uri(imagePath, UriKind.Relative));
             AppleMusicRegion.Text = Properties.Settings.Default.AppleMusicRegion.ToUpper();
+            TextBox_BbcSoundsStreamDelay.Text = Properties.Settings.Default.BbcSoundsStreamDelaySeconds.ToString();
             TextBox_BbcSoundsDiscordClientId.Text = Properties.Settings.Default.BbcSoundsDiscordClientId;
             BbcSoundsDiscordClientIdStatusIcon.Visibility = AppleMusicDiscordClient.IsValidClientId(TextBox_BbcSoundsDiscordClientId.Text)
                 ? Visibility.Collapsed
@@ -178,6 +179,27 @@ namespace AMWin_RichPresence {
 
         private void CheckBox_BbcSoundsEnableScrobbling_Click(object sender, RoutedEventArgs e) {
             SaveSettings();
+        }
+
+        private void TextBox_BbcSoundsStreamDelay_LostFocus(object sender, RoutedEventArgs e) {
+            UpdateBbcSoundsStreamDelay();
+        }
+
+        private void TextBox_BbcSoundsStreamDelay_KeyDown(object sender, System.Windows.Input.KeyEventArgs e) {
+            if (e.Key == System.Windows.Input.Key.Enter) {
+                UpdateBbcSoundsStreamDelay();
+            }
+        }
+
+        private void UpdateBbcSoundsStreamDelay() {
+            if (int.TryParse(TextBox_BbcSoundsStreamDelay.Text.Trim(), out int seconds) && seconds >= 0 && seconds <= 600) {
+                Properties.Settings.Default.BbcSoundsStreamDelaySeconds = seconds;
+                TextBox_BbcSoundsStreamDelay.Text = seconds.ToString();
+                SaveSettings();
+                ((App)Application.Current).TriggerRefresh();
+            } else {
+                TextBox_BbcSoundsStreamDelay.Text = Properties.Settings.Default.BbcSoundsStreamDelaySeconds.ToString();
+            }
         }
 
         private void TextBox_BbcSoundsDiscordClientId_TextChanged(object sender, TextChangedEventArgs e) {

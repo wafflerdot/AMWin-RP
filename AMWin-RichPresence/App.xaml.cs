@@ -241,6 +241,10 @@ namespace AMWin_RichPresence {
             discordClient.SetBbcSoundsClientId(clientId);
         }
 
+        internal void TriggerRefresh() {
+            playbackMonitor.TriggerRefresh();
+        }
+
         internal async Task<bool> UpdateLastfmCreds() {
             return await lastFmScrobblerClient.UpdateCredsAsync(lastFmCredentials);
         }

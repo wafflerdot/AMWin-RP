@@ -370,5 +370,17 @@ namespace AMWin_RichPresence.Properties {
                 this["BbcSoundsDiscordClientId"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("20")]
+        public int BbcSoundsStreamDelaySeconds {
+            get {
+                return ((int)(this["BbcSoundsStreamDelaySeconds"]));
+            }
+            set {
+                this["BbcSoundsStreamDelaySeconds"] = value;
+            }
+        }
     }
 }

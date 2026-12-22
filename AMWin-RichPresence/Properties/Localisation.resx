@@ -415,4 +415,10 @@
   <data name="Settings_BbcSounds_DiscordClientId_Error" xml:space="preserve">
     <value>Must be a numeric Discord Application ID</value>
   </data>
+  <data name="Settings_BbcSounds_StreamDelay" xml:space="preserve">
+    <value>Live stream delay:</value>
+  </data>
+  <data name="Settings_BbcSounds_StreamDelay_Description" xml:space="preserve">
+    <value>Compensate for BBC Sounds web streaming lag behind live broadcast. Shifts track switches and song timestamps to match what you hear.</value>
+  </data>
 </root>
