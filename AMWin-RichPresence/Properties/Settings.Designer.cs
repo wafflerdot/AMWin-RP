@@ -382,5 +382,17 @@ namespace AMWin_RichPresence.Properties {
                 this["BbcSoundsStreamDelaySeconds"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("0")]
+        public int BbcSoundsRPDisplayChoice {
+            get {
+                return ((int)(this["BbcSoundsRPDisplayChoice"]));
+            }
+            set {
+                this["BbcSoundsRPDisplayChoice"] = value;
+            }
+        }
     }
 }

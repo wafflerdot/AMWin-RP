@@ -421,4 +421,25 @@
   <data name="Settings_BbcSounds_StreamDelay_Description" xml:space="preserve">
     <value>Compensate for BBC Sounds web streaming lag behind live broadcast. Shifts track switches and song timestamps to match what you hear.</value>
   </data>
+  <data name="Settings_BbcSounds_StatusDisplay" xml:space="preserve">
+    <value>Show Discord status as</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_Description" xml:space="preserve">
+    <value>Choose what Discord shows after &quot;Listening to&quot; in your status when playing BBC Sounds.</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_FollowGlobal" xml:space="preserve">
+    <value>Match Discord RP setting</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_BbcSounds" xml:space="preserve">
+    <value>BBC Sounds</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_RadioStation" xml:space="preserve">
+    <value>Radio station (e.g. BBC Radio 2)</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_Artist" xml:space="preserve">
+    <value>Artist name</value>
+  </data>
+  <data name="Settings_BbcSounds_StatusDisplay_SongOrShow" xml:space="preserve">
+    <value>Song or show name</value>
+  </data>
 </root>

@@ -21,6 +21,7 @@ namespace AMWin_RichPresence {
     public partial class SettingsWindow : FluentWindow {
         private bool isLanguageSelectorInitialized;
         private bool isDiscordClientSelectorInitialized;
+        private bool isBbcSoundsStatusDisplayInitialized;
 
         private bool amRegionValid {
             get { return Constants.ValidAppleMusicRegions.Contains(AppleMusicRegion.Text.ToLower()); }
@@ -32,6 +33,7 @@ namespace AMWin_RichPresence {
             InitializeComponent();
             InitializeLanguageSelector();
             InitializeDiscordClientSelector();
+            InitializeBbcSoundsStatusDisplaySelector();
 
             string imagePath = IsDarkMode()
                 ? "/Resources/GitHub_Invertocat_White.png"
@@ -120,6 +122,16 @@ namespace AMWin_RichPresence {
             isDiscordClientSelectorInitialized = true;
         }
 
+        private void InitializeBbcSoundsStatusDisplaySelector() {
+            var selectedIndex = Properties.Settings.Default.BbcSoundsRPDisplayChoice;
+            if (selectedIndex < 0 || selectedIndex >= ComboBox_BbcSoundsRPDisplayChoice.Items.Count) {
+                selectedIndex = 0;
+            }
+            ComboBox_BbcSoundsRPDisplayChoice.SelectedIndex = selectedIndex;
+
+            isBbcSoundsStatusDisplayInitialized = true;
+        }
+
         private static string GetLocalisedString(string key, string fallback) {
             return Localisation.ResourceManager.GetString(key, Localisation.Culture) ?? fallback;
         }
@@ -179,6 +191,19 @@ namespace AMWin_RichPresence {
 
         private void CheckBox_BbcSoundsEnableScrobbling_Click(object sender, RoutedEventArgs e) {
             SaveSettings();
+        }
+
+        private void ComboBox_BbcSoundsRPDisplayChoice_SelectionChanged(object sender, SelectionChangedEventArgs e) {
+            if (!isBbcSoundsStatusDisplayInitialized) {
+                return;
+            }
+            var selectedIndex = ComboBox_BbcSoundsRPDisplayChoice.SelectedIndex;
+            if (selectedIndex < 0 || selectedIndex >= ComboBox_BbcSoundsRPDisplayChoice.Items.Count) {
+                return;
+            }
+            Properties.Settings.Default.BbcSoundsRPDisplayChoice = selectedIndex;
+            SaveSettings();
+            ((App)Application.Current).UpdateBbcSoundsRPStatusDisplay(AppleMusicDiscordClient.BbcSoundsStatusDisplayOptionFromIndex(selectedIndex));
         }
 
         private void TextBox_BbcSoundsStreamDelay_LostFocus(object sender, RoutedEventArgs e) {

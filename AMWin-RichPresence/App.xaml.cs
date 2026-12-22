@@ -123,13 +123,15 @@ namespace AMWin_RichPresence {
             var classicalComposerAsArtist = AMWin_RichPresence.Properties.Settings.Default.ClassicalComposerAsArtist;
             var preferredDiscordClient = (DiscordClientType)AMWin_RichPresence.Properties.Settings.Default.DiscordClientPreference;
             var bbcSoundsDiscordClientId = AMWin_RichPresence.Properties.Settings.Default.BbcSoundsDiscordClientId;
+            var bbcSoundsStatusDisplayOptions = AppleMusicDiscordClient.BbcSoundsStatusDisplayOptionFromIndex(AMWin_RichPresence.Properties.Settings.Default.BbcSoundsRPDisplayChoice);
             discordClient = new(
                 Constants.DiscordClientID,
                 enabled: false,
                 statusDisplayOptions: statusDisplayOptions,
                 logger: logger,
                 preferredClient: preferredDiscordClient,
-                bbcSoundsClientID: bbcSoundsDiscordClientId);
+                bbcSoundsClientID: bbcSoundsDiscordClientId,
+                bbcSoundsStatusDisplayOptions: bbcSoundsStatusDisplayOptions);
 
             // start Last.FM scrobbler
             var amRegion = AMWin_RichPresence.Properties.Settings.Default.AppleMusicRegion;
@@ -242,6 +244,11 @@ namespace AMWin_RichPresence {
 
         internal void UpdateBbcSoundsDiscordClientId(string clientId) {
             discordClient.SetBbcSoundsClientId(clientId);
+        }
+
+        internal void UpdateBbcSoundsRPStatusDisplay(AppleMusicDiscordClient.BbcSoundsRPStatusDisplayOptions newVal) {
+            discordClient.bbcSoundsStatusDisplayOptions = newVal;
+            playbackMonitor.TriggerRefresh();
         }
 
         internal void TriggerRefresh() {

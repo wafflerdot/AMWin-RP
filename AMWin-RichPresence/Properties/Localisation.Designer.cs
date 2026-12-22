@@ -913,5 +913,68 @@ namespace AMWin_RichPresence.Properties {
                 return ResourceManager.GetString("Settings_BbcSounds_StreamDelay_Description", resourceCulture);
             }
         }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Show Discord status as.
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Choose what Discord shows after &quot;Listening to&quot; in your status when playing BBC Sounds..
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_Description {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_Description", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Match Discord RP setting.
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_FollowGlobal {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_FollowGlobal", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to BBC Sounds.
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_BbcSounds {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_BbcSounds", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Radio station (e.g. BBC Radio 2).
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_RadioStation {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_RadioStation", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Artist name.
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_Artist {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_Artist", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Song or show name.
+        /// </summary>
+        public static string Settings_BbcSounds_StatusDisplay_SongOrShow {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_StatusDisplay_SongOrShow", resourceCulture);
+            }
+        }
     }
 }

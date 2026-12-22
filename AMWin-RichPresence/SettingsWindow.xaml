@@ -177,6 +177,28 @@
                                             Margin="0 5 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
                                             Text="{x:Static properties:Localisation.Settings_BbcSounds_StreamDelay_Description}"/>
 
+                                        <StackPanel Orientation="Horizontal" Margin="0 0 0 2">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Margin="0 0 10 0"
+                                                Text="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay}"/>
+                                            <ComboBox
+                                                x:Name="ComboBox_BbcSoundsRPDisplayChoice"
+                                                Width="245"
+                                                IsEnabled="{Binding IsChecked, ElementName=CheckBox_EnableBbcSounds}"
+                                                SelectionChanged="ComboBox_BbcSoundsRPDisplayChoice_SelectionChanged">
+                                                <!-- The order of these items matters! (check BbcSoundsRPStatusDisplayOptions in AppleMusicDiscordClient.cs) -->
+                                                <ComboBoxItem Content="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_FollowGlobal}"/>
+                                                <ComboBoxItem Content="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_BbcSounds}"/>
+                                                <ComboBoxItem Content="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_RadioStation}"/>
+                                                <ComboBoxItem Content="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_Artist}"/>
+                                                <ComboBoxItem Content="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_SongOrShow}"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <TextBlock
+                                            Margin="0 5 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_StatusDisplay_Description}"/>
+
                                         <TextBlock
                                             VerticalAlignment="Center"
                                             Text="{x:Static properties:Localisation.Settings_BbcSounds_DiscordClientId}"/>

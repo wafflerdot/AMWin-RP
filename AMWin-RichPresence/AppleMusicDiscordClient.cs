@@ -15,6 +15,20 @@ internal class AppleMusicDiscordClient {
         return (RPStatusDisplayOptions)i;
     }
 
+    public enum BbcSoundsRPStatusDisplayOptions {
+        FollowGlobal = 0,
+        BbcSounds = 1,
+        RadioStation = 2,
+        Artist = 3,
+        SongOrShow = 4
+    }
+
+    public static BbcSoundsRPStatusDisplayOptions BbcSoundsStatusDisplayOptionFromIndex(int i) {
+        return Enum.IsDefined(typeof(BbcSoundsRPStatusDisplayOptions), i)
+            ? (BbcSoundsRPStatusDisplayOptions)i
+            : BbcSoundsRPStatusDisplayOptions.FollowGlobal;
+    }
+
     private sealed record PresenceSnapshot(
         string ActiveClientId,
         bool WasConnected,
@@ -59,6 +73,7 @@ internal class AppleMusicDiscordClient {
     }
 
     public RPStatusDisplayOptions statusDisplayOptions;
+    public BbcSoundsRPStatusDisplayOptions bbcSoundsStatusDisplayOptions;
     DiscordRpcClient? client;
     string defaultClientID;
     string bbcSoundsClientID;
@@ -77,13 +92,15 @@ internal class AppleMusicDiscordClient {
         RPStatusDisplayOptions statusDisplayOptions = RPStatusDisplayOptions.Artist,
         Logger? logger = null,
         DiscordClientType preferredClient = DiscordClientType.Auto,
-        string? bbcSoundsClientID = null
+        string? bbcSoundsClientID = null,
+        BbcSoundsRPStatusDisplayOptions bbcSoundsStatusDisplayOptions = BbcSoundsRPStatusDisplayOptions.FollowGlobal
     ) {
         this.defaultClientID = discordClientID;
         this.bbcSoundsClientID = NormalizeClientId(bbcSoundsClientID);
         this.activeClientID = this.defaultClientID;
         this.enabled = enabled;
         this.statusDisplayOptions = statusDisplayOptions;
+        this.bbcSoundsStatusDisplayOptions = bbcSoundsStatusDisplayOptions;
         this.logger = logger;
         this.preferredClient = preferredClient;
 
@@ -230,26 +247,51 @@ internal class AppleMusicDiscordClient {
     }
     private void SetBbcSoundsPresence(AppleMusicInfo amInfo, bool showSmallImage, bool showBigImage, bool showAlbumTitle, bool hasCustomBbcClientId) {
         string stationLabel = !string.IsNullOrWhiteSpace(amInfo.StationName) ? amInfo.StationName! : "BBC Sounds";
-        bool useStationStatusFallback = statusDisplayOptions == RPStatusDisplayOptions.AppleMusic && !hasCustomBbcClientId;
+        var effectiveDisplay = bbcSoundsStatusDisplayOptions == BbcSoundsRPStatusDisplayOptions.FollowGlobal
+            ? statusDisplayOptions switch {
+                RPStatusDisplayOptions.Artist => BbcSoundsRPStatusDisplayOptions.Artist,
+                RPStatusDisplayOptions.AppleMusic => hasCustomBbcClientId
+                    ? BbcSoundsRPStatusDisplayOptions.BbcSounds
+                    : BbcSoundsRPStatusDisplayOptions.RadioStation,
+                _ => BbcSoundsRPStatusDisplayOptions.SongOrShow
+            }
+            : bbcSoundsStatusDisplayOptions;
 
         string rawDetails;
         string rawState;
         StatusDisplayType statusDisplay;
 
-        if (useStationStatusFallback) {
-            statusDisplay = StatusDisplayType.State;
-            rawDetails = amInfo.IsMusicTrack && !string.IsNullOrWhiteSpace(amInfo.SongArtist)
-                ? $"{amInfo.SongName} - {amInfo.SongArtist}"
-                : (!string.IsNullOrWhiteSpace(amInfo.ShowName) ? amInfo.ShowName! : amInfo.SongName);
-            rawState = stationLabel;
-        } else {
-            rawDetails = amInfo.SongName;
-            rawState = amInfo.SongArtist;
-            statusDisplay = statusDisplayOptions switch {
-                RPStatusDisplayOptions.Artist => StatusDisplayType.State,
-                RPStatusDisplayOptions.AppleMusic => StatusDisplayType.Name,
-                _ => StatusDisplayType.Details
-            };
+        switch (effectiveDisplay) {
+            case BbcSoundsRPStatusDisplayOptions.BbcSounds:
+                if (hasCustomBbcClientId) {
+                    statusDisplay = StatusDisplayType.Name;
+                    rawDetails = amInfo.SongName;
+                    rawState = amInfo.SongArtist;
+                } else {
+                    statusDisplay = StatusDisplayType.State;
+                    rawDetails = amInfo.IsMusicTrack && !string.IsNullOrWhiteSpace(amInfo.SongArtist)
+                        ? $"{amInfo.SongName} - {amInfo.SongArtist}"
+                        : (!string.IsNullOrWhiteSpace(amInfo.ShowName) ? amInfo.ShowName! : amInfo.SongName);
+                    rawState = "BBC Sounds";
+                }
+                break;
+            case BbcSoundsRPStatusDisplayOptions.RadioStation:
+                statusDisplay = StatusDisplayType.State;
+                rawDetails = amInfo.IsMusicTrack && !string.IsNullOrWhiteSpace(amInfo.SongArtist)
+                    ? $"{amInfo.SongName} - {amInfo.SongArtist}"
+                    : (!string.IsNullOrWhiteSpace(amInfo.ShowName) ? amInfo.ShowName! : amInfo.SongName);
+                rawState = stationLabel;
+                break;
+            case BbcSoundsRPStatusDisplayOptions.Artist:
+                statusDisplay = StatusDisplayType.State;
+                rawDetails = amInfo.SongName;
+                rawState = amInfo.SongArtist;
+                break;
+            default:
+                statusDisplay = StatusDisplayType.Details;
+                rawDetails = amInfo.SongName;
+                rawState = amInfo.SongArtist;
+                break;
         }
 
         if (!amInfo.IsLive && AMWin_RichPresence.Properties.Settings.Default.EnableSyncLyrics && amInfo.SyncedLyrics != null) {
@@ -263,15 +305,34 @@ internal class AppleMusicDiscordClient {
         if (songLyrics != null) {
             largeImageText = songLyrics;
         } else if (showAlbumTitle) {
-            if (!string.IsNullOrWhiteSpace(amInfo.StationName)
-                && !string.IsNullOrWhiteSpace(amInfo.ShowName)
-                && !string.Equals(amInfo.ShowName, rawDetails, StringComparison.OrdinalIgnoreCase)) {
-                largeImageText = $"{amInfo.StationName} - {amInfo.ShowName}";
-            } else if (!string.IsNullOrWhiteSpace(amInfo.StationName)
-                && !string.Equals(amInfo.StationName, rawState, StringComparison.OrdinalIgnoreCase)) {
-                largeImageText = amInfo.StationName!;
+            bool stationAlreadyInState = !string.IsNullOrWhiteSpace(amInfo.StationName)
+                && string.Equals(amInfo.StationName, rawState, StringComparison.OrdinalIgnoreCase);
+
+            if (stationAlreadyInState) {
+                if (!string.IsNullOrWhiteSpace(amInfo.ShowName)
+                    && !string.Equals(amInfo.ShowName, rawDetails, StringComparison.OrdinalIgnoreCase)) {
+                    largeImageText = amInfo.ShowName!;
+                } else if (!string.IsNullOrWhiteSpace(amInfo.SongAlbum)
+                    && !string.Equals(amInfo.SongAlbum, rawState, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(amInfo.SongAlbum, rawDetails, StringComparison.OrdinalIgnoreCase)) {
+                    largeImageText = amInfo.SongAlbum;
+                } else {
+                    largeImageText = "";
+                }
             } else {
-                largeImageText = amInfo.SongAlbum;
+                if (!string.IsNullOrWhiteSpace(amInfo.StationName)
+                    && !string.IsNullOrWhiteSpace(amInfo.ShowName)
+                    && !string.Equals(amInfo.ShowName, rawDetails, StringComparison.OrdinalIgnoreCase)) {
+                    largeImageText = $"{amInfo.StationName} - {amInfo.ShowName}";
+                } else if (!string.IsNullOrWhiteSpace(amInfo.StationName)
+                    && !string.Equals(amInfo.StationName, rawDetails, StringComparison.OrdinalIgnoreCase)) {
+                    largeImageText = amInfo.StationName!;
+                } else if (!string.IsNullOrWhiteSpace(amInfo.SongAlbum)
+                    && !string.Equals(amInfo.SongAlbum, rawState, StringComparison.OrdinalIgnoreCase)) {
+                    largeImageText = amInfo.SongAlbum;
+                } else {
+                    largeImageText = "";
+                }
             }
         } else {
             largeImageText = "";

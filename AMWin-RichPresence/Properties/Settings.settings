@@ -93,5 +93,8 @@
     <Setting Name="BbcSoundsStreamDelaySeconds" Type="System.Int32" Scope="User">
       <Value Profile="(Default)">20</Value>
     </Setting>
+    <Setting Name="BbcSoundsRPDisplayChoice" Type="System.Int32" Scope="User">
+      <Value Profile="(Default)">0</Value>
+    </Setting>
   </Settings>
 </SettingsFile>
