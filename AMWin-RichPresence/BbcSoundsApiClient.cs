@@ -1,0 +1,443 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace AMWin_RichPresence {
+    internal record BbcStationInfo(string StationId, string DisplayName);
+
+    internal class BbcLiveSegmentInfo {
+        public string Artist { get; init; } = "";
+        public string TrackTitle { get; init; } = "";
+        public string? TertiaryTitle { get; init; }
+        public string? ArtworkUrl { get; init; }
+        public int? DurationSeconds { get; init; }
+        public int? OffsetStart { get; init; }
+        public int? OffsetEnd { get; init; }
+        public bool NowPlaying { get; init; }
+    }
+
+    internal class BbcLiveBroadcastInfo {
+        public string? ShowTitle { get; init; }
+        public string? Subtitle { get; init; }
+        public string? ArtworkUrl { get; init; }
+        public DateTime? StartUtc { get; init; }
+        public DateTime? EndUtc { get; init; }
+    }
+
+    internal class BbcLiveState {
+        public required BbcStationInfo Station { get; init; }
+        public BbcLiveSegmentInfo? CurrentTrack { get; init; }
+        public BbcLiveBroadcastInfo? CurrentBroadcast { get; init; }
+        public DateTime FetchedAtUtc { get; init; }
+    }
+
+    internal class BbcSoundsApiClient {
+        private static readonly Regex LiveIdRegex = new Regex(@"live:([a-z0-9_]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(2);
+
+        private readonly Logger? logger;
+        private readonly Dictionary<string, BbcStationInfo> stationsById = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, BbcStationInfo> aliases = new(StringComparer.OrdinalIgnoreCase);
+        private List<KeyValuePair<string, BbcStationInfo>> sortedAliases = [];
+        private bool servicesLoadedAttempted;
+
+        private BbcLiveState? cachedLiveState;
+
+        public BbcSoundsApiClient(Logger? logger = null) {
+            this.logger = logger;
+            SeedBuiltInStations();
+        }
+
+        private void SeedBuiltInStations() {
+            RegisterStation("bbc_radio_one_dance", "BBC Radio 1 Dance", "Radio 1 Dance");
+            RegisterStation("bbc_radio_one_anthems", "BBC Radio 1 Anthems", "Radio 1 Anthems");
+            RegisterStation("bbc_1xtra", "BBC Radio 1Xtra", "BBC 1Xtra", "Radio 1Xtra", "1Xtra");
+            RegisterStation("bbc_radio_one", "BBC Radio 1", "Radio 1");
+            RegisterStation("bbc_radio_two", "BBC Radio 2", "Radio 2");
+            RegisterStation("bbc_radio_three_unwind", "BBC Radio 3 Unwind", "Radio 3 Unwind");
+            RegisterStation("bbc_radio_three", "BBC Radio 3", "Radio 3");
+            RegisterStation("bbc_radio_four_extra", "BBC Radio 4 Extra", "Radio 4 Extra", "Radio 4X");
+            RegisterStation("bbc_radio_fourlw", "BBC Radio 4 LW", "Radio 4 LW");
+            RegisterStation("bbc_radio_fourfm", "BBC Radio 4", "BBC Radio 4 FM", "Radio 4");
+            RegisterStation("bbc_radio_five_live_sports_extra", "BBC Radio 5 Live Sports Extra", "BBC Radio 5 Sports Extra", "Radio 5 Sports Extra", "5 Live Sports Extra", "5 Sports Extra");
+            RegisterStation("bbc_radio_five_live", "BBC Radio 5 Live", "Radio 5 Live", "5 Live");
+            RegisterStation("bbc_6music", "BBC Radio 6 Music", "BBC 6 Music", "Radio 6 Music", "6 Music");
+            RegisterStation("bbc_asian_network", "BBC Asian Network", "Asian Network");
+            RegisterStation("bbc_world_service", "BBC World Service", "World Service");
+            RegisterStation("bbc_radio_scotland_fm", "BBC Radio Scotland", "Radio Scotland");
+            RegisterStation("bbc_radio_wales_fm", "BBC Radio Wales", "Radio Wales");
+            RegisterStation("bbc_radio_ulster", "BBC Radio Ulster", "Radio Ulster");
+            RegisterStation("bbc_radio_foyle", "BBC Radio Foyle", "Radio Foyle");
+            RegisterStation("bbc_radio_cymru", "BBC Radio Cymru", "Radio Cymru");
+            RegisterStation("bbc_radio_nan_gaidheal", "BBC Radio nan Gàidheal", "Radio nan Gàidheal");
+            RegisterStation("bbc_london", "BBC Radio London", "Radio London");
+            RebuildSortedAliases();
+        }
+
+        private void RegisterStation(string stationId, string displayName, params string[] extraAliases) {
+            var info = new BbcStationInfo(stationId, displayName);
+            stationsById[stationId] = info;
+            aliases[displayName] = info;
+            foreach (var alias in extraAliases) {
+                if (!string.IsNullOrWhiteSpace(alias)) {
+                    aliases[alias.Trim()] = info;
+                }
+            }
+        }
+
+        private void RebuildSortedAliases() {
+            sortedAliases = aliases
+                .OrderByDescending(kv => kv.Key.Length)
+                .ToList();
+        }
+
+        public async Task EnsureServicesLoadedAsync() {
+            if (servicesLoadedAttempted) {
+                return;
+            }
+            servicesLoadedAttempted = true;
+
+            try {
+                using var cts = new CancellationTokenSource(RequestTimeout);
+                var json = await GetJsonWithFallbackAsync(
+                    $"{Constants.BbcRmsBaseUrl}/services?experience=domestic&limit=100",
+                    $"{Constants.BbcRmsBaseUrl}/services?limit=100",
+                    cts.Token,
+                    "BbcServices");
+
+                if (json == null) {
+                    return;
+                }
+
+                using (json) {
+                    if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) {
+                        return;
+                    }
+
+                    int added = 0;
+                    foreach (var item in data.EnumerateArray()) {
+                        var id = GetString(item, "id");
+                        if (string.IsNullOrWhiteSpace(id)) {
+                            continue;
+                        }
+
+                        string? shortTitle = null;
+                        string? longTitle = null;
+                        string? primaryTitle = null;
+
+                        if (item.TryGetProperty("network", out var network) && network.ValueKind == JsonValueKind.Object) {
+                            shortTitle = GetString(network, "short_title");
+                            longTitle = GetString(network, "long_title");
+                        }
+                        if (item.TryGetProperty("titles", out var titles) && titles.ValueKind == JsonValueKind.Object) {
+                            primaryTitle = GetString(titles, "primary");
+                        }
+
+                        var displayName = !string.IsNullOrWhiteSpace(shortTitle)
+                            ? shortTitle!
+                            : (!string.IsNullOrWhiteSpace(longTitle) ? longTitle! : primaryTitle);
+
+                        if (string.IsNullOrWhiteSpace(displayName)) {
+                            continue;
+                        }
+
+                        if (!displayName.StartsWith("BBC", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(longTitle) && longTitle.StartsWith("BBC", StringComparison.OrdinalIgnoreCase)) {
+                            displayName = longTitle;
+                        }
+
+                        var stationInfo = new BbcStationInfo(id, displayName);
+                        stationsById[id] = stationInfo;
+                        aliases[displayName] = stationInfo;
+                        if (!string.IsNullOrWhiteSpace(shortTitle)) {
+                            aliases[shortTitle!] = stationInfo;
+                        }
+                        if (!string.IsNullOrWhiteSpace(longTitle)) {
+                            aliases[longTitle!] = stationInfo;
+                        }
+                        if (!string.IsNullOrWhiteSpace(primaryTitle)) {
+                            aliases[primaryTitle!] = stationInfo;
+                        }
+                        added++;
+                    }
+
+                    if (added > 0) {
+                        RebuildSortedAliases();
+                        logger?.Log($"[BbcSoundsApi] Loaded {added} services from BBC RMS directory");
+                    }
+                }
+            } catch (Exception ex) {
+                logger?.Log($"[BbcSoundsApi] Could not load BBC services directory: {ex.Message}");
+            }
+        }
+
+        public async Task<BbcStationInfo?> ResolveStationAsync(IEnumerable<string?> candidateTexts) {
+            await EnsureServicesLoadedAsync();
+
+            var candidates = candidateTexts
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!.Trim())
+                .ToList();
+
+            foreach (var text in candidates) {
+                var liveMatch = LiveIdRegex.Match(text);
+                if (liveMatch.Success) {
+                    var stationId = liveMatch.Groups[1].Value;
+                    if (stationsById.TryGetValue(stationId, out var known)) {
+                        return known;
+                    }
+                    return new BbcStationInfo(stationId, HumanizeStationId(stationId));
+                }
+            }
+
+            foreach (var text in candidates) {
+                foreach (var entry in sortedAliases) {
+                    var pattern = $@"(?<![A-Za-z0-9]){Regex.Escape(entry.Key)}(?![A-Za-z0-9])";
+                    if (Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase)) {
+                        return entry.Value;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        public async Task<BbcLiveState?> GetLiveStateAsync(BbcStationInfo station) {
+            var now = DateTime.UtcNow;
+            if (cachedLiveState != null
+                && string.Equals(cachedLiveState.Station.StationId, station.StationId, StringComparison.OrdinalIgnoreCase)
+                && (now - cachedLiveState.FetchedAtUtc).TotalSeconds < Constants.BbcRmsPollIntervalSeconds) {
+                return cachedLiveState;
+            }
+
+            try {
+                using var cts = new CancellationTokenSource(RequestTimeout);
+                var segmentTask = FetchLatestMusicSegmentAsync(station.StationId, cts.Token);
+                var broadcastTask = FetchCurrentBroadcastAsync(station.StationId, cts.Token);
+
+                await Task.WhenAll(segmentTask, broadcastTask);
+
+                var state = new BbcLiveState {
+                    Station = station,
+                    CurrentTrack = segmentTask.Result,
+                    CurrentBroadcast = broadcastTask.Result,
+                    FetchedAtUtc = now
+                };
+
+                cachedLiveState = state;
+                return state;
+            } catch (Exception ex) {
+                logger?.Log($"[BbcSoundsApi] Error fetching live state for {station.StationId}: {ex.Message}");
+                return cachedLiveState != null && string.Equals(cachedLiveState.Station.StationId, station.StationId, StringComparison.OrdinalIgnoreCase)
+                    ? cachedLiveState
+                    : null;
+            }
+        }
+
+        private async Task<BbcLiveSegmentInfo?> FetchLatestMusicSegmentAsync(string stationId, CancellationToken ct) {
+            try {
+                var encodedId = Uri.EscapeDataString(stationId);
+                var json = await GetJsonWithFallbackAsync(
+                    $"{Constants.BbcRmsBaseUrl}/services/{encodedId}/segments/latest?experience=domestic&limit=4",
+                    $"{Constants.BbcRmsBaseUrl}/services/{encodedId}/segments/latest?limit=4",
+                    ct,
+                    "BbcSegments");
+
+                if (json == null) {
+                    return null;
+                }
+
+                using (json) {
+                    if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) {
+                        return null;
+                    }
+
+                    foreach (var item in data.EnumerateArray()) {
+                        var segmentType = GetString(item, "segment_type");
+                        if (!string.Equals(segmentType, "music", StringComparison.OrdinalIgnoreCase)) {
+                            continue;
+                        }
+
+                        bool nowPlaying = false;
+                        int? offsetStart = null;
+                        int? offsetEnd = null;
+                        if (item.TryGetProperty("offset", out var offset) && offset.ValueKind == JsonValueKind.Object) {
+                            if (offset.TryGetProperty("now_playing", out var npProp) && (npProp.ValueKind == JsonValueKind.True || npProp.ValueKind == JsonValueKind.False)) {
+                                nowPlaying = npProp.GetBoolean();
+                            }
+                            offsetStart = GetInt(offset, "start");
+                            offsetEnd = GetInt(offset, "end");
+                        }
+
+                        if (!nowPlaying) {
+                            continue;
+                        }
+
+                        string? primary = null;
+                        string? secondary = null;
+                        string? tertiary = null;
+                        if (item.TryGetProperty("titles", out var titles) && titles.ValueKind == JsonValueKind.Object) {
+                            primary = GetString(titles, "primary");
+                            secondary = GetString(titles, "secondary");
+                            tertiary = GetString(titles, "tertiary");
+                        }
+
+                        if (string.IsNullOrWhiteSpace(primary) && string.IsNullOrWhiteSpace(secondary)) {
+                            continue;
+                        }
+
+                        int? duration = (offsetStart.HasValue && offsetEnd.HasValue && offsetEnd.Value > offsetStart.Value)
+                            ? offsetEnd.Value - offsetStart.Value
+                            : null;
+
+                        return new BbcLiveSegmentInfo {
+                            Artist = primary?.Trim() ?? "",
+                            TrackTitle = secondary?.Trim() ?? "",
+                            TertiaryTitle = tertiary?.Trim(),
+                            ArtworkUrl = FormatImageUrl(GetString(item, "image_url")),
+                            DurationSeconds = duration,
+                            OffsetStart = offsetStart,
+                            OffsetEnd = offsetEnd,
+                            NowPlaying = true
+                        };
+                    }
+                }
+            } catch (Exception ex) {
+                logger?.Log($"[BbcSoundsApi] Segment fetch failed for {stationId}: {ex.Message}");
+            }
+
+            return null;
+        }
+
+        private async Task<BbcLiveBroadcastInfo?> FetchCurrentBroadcastAsync(string stationId, CancellationToken ct) {
+            try {
+                var encodedId = Uri.EscapeDataString(stationId);
+                var json = await GetJsonWithFallbackAsync(
+                    $"{Constants.BbcRmsBaseUrl}/my/broadcasts/sub-services/poll/{encodedId}?experience=domestic&offset=0&limit=1",
+                    $"{Constants.BbcRmsBaseUrl}/services/{encodedId}/broadcasts/latest?experience=domestic&limit=1",
+                    ct,
+                    "BbcBroadcast");
+
+                if (json == null) {
+                    return null;
+                }
+
+                using (json) {
+                    if (!json.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0) {
+                        return null;
+                    }
+
+                    var item = data[0];
+                    string? showTitle = null;
+                    string? subtitle = null;
+                    if (item.TryGetProperty("titles", out var titles) && titles.ValueKind == JsonValueKind.Object) {
+                        showTitle = GetString(titles, "primary");
+                        subtitle = GetString(titles, "secondary");
+                    }
+
+                    return new BbcLiveBroadcastInfo {
+                        ShowTitle = showTitle?.Trim(),
+                        Subtitle = subtitle?.Trim(),
+                        ArtworkUrl = FormatImageUrl(GetString(item, "image_url")),
+                        StartUtc = GetDateTimeUtc(item, "start"),
+                        EndUtc = GetDateTimeUtc(item, "end")
+                    };
+                }
+            } catch (Exception ex) {
+                logger?.Log($"[BbcSoundsApi] Broadcast fetch failed for {stationId}: {ex.Message}");
+            }
+
+            return null;
+        }
+
+        private async Task<JsonDocument?> GetJsonWithFallbackAsync(string primaryUrl, string fallbackUrl, CancellationToken ct, string tag) {
+            var doc = await GetJsonAsync(primaryUrl, ct, tag);
+            if (doc != null) {
+                return doc;
+            }
+            return await GetJsonAsync(fallbackUrl, ct, tag);
+        }
+
+        private async Task<JsonDocument?> GetJsonAsync(string url, CancellationToken ct, string tag) {
+            try {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.TryAddWithoutValidation("User-Agent", "AMWin-RP");
+                using var response = await Constants.HttpClient.SendAsync(request, ct);
+                if (!response.IsSuccessStatusCode) {
+                    logger?.Log($"[{tag}] HTTP {(int)response.StatusCode} for {url}");
+                    return null;
+                }
+                var body = await response.Content.ReadAsStringAsync(ct);
+                return JsonDocument.Parse(body);
+            } catch (Exception ex) {
+                logger?.Log($"[{tag}] Request failed for {url}: {ex.Message}");
+                return null;
+            }
+        }
+
+        private static string? FormatImageUrl(string? url) {
+            if (string.IsNullOrWhiteSpace(url)) {
+                return null;
+            }
+            var formatted = url.Replace("{recipe}", "512x512", StringComparison.OrdinalIgnoreCase);
+            if (formatted.StartsWith("http://ichef.bbci.co.uk", StringComparison.OrdinalIgnoreCase)) {
+                formatted = "https://" + formatted["http://".Length..];
+            }
+            if (!formatted.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                && !formatted.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) {
+                return null;
+            }
+            return formatted;
+        }
+
+        private static string HumanizeStationId(string stationId) {
+            var parts = stationId.Split('_', StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length; i++) {
+                if (string.Equals(parts[i], "bbc", StringComparison.OrdinalIgnoreCase)) {
+                    parts[i] = "BBC";
+                } else {
+                    parts[i] = char.ToUpperInvariant(parts[i][0]) + parts[i][1..];
+                }
+            }
+            return string.Join(" ", parts);
+        }
+
+        private static string? GetString(JsonElement element, string propertyName) {
+            return element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+                ? prop.GetString()
+                : null;
+        }
+
+        private static int? GetInt(JsonElement element, string propertyName) {
+            if (!element.TryGetProperty(propertyName, out var prop)) {
+                return null;
+            }
+            if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int intVal)) {
+                return intVal;
+            }
+            if (prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out double dblVal)) {
+                return (int)dblVal;
+            }
+            if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out int parsed)) {
+                return parsed;
+            }
+            return null;
+        }
+
+        private static DateTime? GetDateTimeUtc(JsonElement element, string propertyName) {
+            var raw = GetString(element, propertyName);
+            if (string.IsNullOrWhiteSpace(raw)) {
+                return null;
+            }
+            if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)) {
+                return dt;
+            }
+            return null;
+        }
+    }
+}

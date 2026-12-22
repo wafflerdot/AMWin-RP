@@ -21,6 +21,9 @@ namespace AMWin_RichPresence {
 
         private TaskbarIcon? taskbarIcon;
         private AppleMusicClientScraper amScraper;
+        private BbcSoundsScraper bbcScraper;
+        private MediaPlaybackMonitor playbackMonitor;
+        private MediaSourceType? lastScrobbledSource;
         private AppleMusicDiscordClient discordClient;
         private AppleMusicLastFmScrobbler lastFmScrobblerClient;
         private AppleMusicListenBrainzScrobbler listenBrainzScrobblerClient;
@@ -116,7 +119,14 @@ namespace AMWin_RichPresence {
             var statusDisplayOptions = (AppleMusicDiscordClient.RPStatusDisplayOptions)AMWin_RichPresence.Properties.Settings.Default.RPDisplayChoice;
             var classicalComposerAsArtist = AMWin_RichPresence.Properties.Settings.Default.ClassicalComposerAsArtist;
             var preferredDiscordClient = (DiscordClientType)AMWin_RichPresence.Properties.Settings.Default.DiscordClientPreference;
-            discordClient = new(Constants.DiscordClientID, enabled: false, statusDisplayOptions: statusDisplayOptions, logger: logger, preferredClient: preferredDiscordClient);
+            var bbcSoundsDiscordClientId = AMWin_RichPresence.Properties.Settings.Default.BbcSoundsDiscordClientId;
+            discordClient = new(
+                Constants.DiscordClientID,
+                enabled: false,
+                statusDisplayOptions: statusDisplayOptions,
+                logger: logger,
+                preferredClient: preferredDiscordClient,
+                bbcSoundsClientID: bbcSoundsDiscordClientId);
 
             // start Last.FM scrobbler
             var amRegion = AMWin_RichPresence.Properties.Settings.Default.AppleMusicRegion;
@@ -132,10 +142,17 @@ namespace AMWin_RichPresence {
             listenBrainzScrobblerClient = new AppleMusicListenBrainzScrobbler(region: amRegion, logger: logger);
             _ = listenBrainzScrobblerClient.init(listenBrainzCredentials);
 
-            // start Apple Music scraper
-            amScraper = new(lastFMApiKey, Constants.RefreshPeriod, classicalComposerAsArtist, AMWin_RichPresence.Properties.Settings.Default.AppleMusicRegion, (newInfo) => {
+            // start Apple Music & BBC Sounds scrapers coordinated by a single timer
+            amScraper = new(lastFMApiKey, Constants.RefreshPeriod, classicalComposerAsArtist, amRegion, _ => { }, logger, startTimer: false);
+            bbcScraper = new BbcSoundsScraper(lastFMApiKey, amRegion, logger);
+            playbackMonitor = new MediaPlaybackMonitor(
+                amScraper,
+                bbcScraper,
+                Constants.RefreshPeriod,
+                AMWin_RichPresence.Properties.Settings.Default.EnableBbcSounds,
+                (newInfo) => {
 
-                // don't update scraper if Apple Music is paused or not open
+                // don't update RP/scrobblers if playback is paused (unless ShowRPWhenMusicPaused is enabled) or nothing is open
                 if (newInfo != null && (AMWin_RichPresence.Properties.Settings.Default.ShowRPWhenMusicPaused || !newInfo.IsPaused)) {
 
                     // Discord RP update
@@ -149,17 +166,41 @@ namespace AMWin_RichPresence {
                         discordClient.Disable();
                     }
 
-                    // Last.FM scrobble update
-                    if (AMWin_RichPresence.Properties.Settings.Default.LastfmEnable) {
-                        lastFmScrobblerClient.Scrobbleit(newInfo);
-                    }
+                    bool shouldScrobble = newInfo.Source == MediaSourceType.AppleMusic
+                        || (AMWin_RichPresence.Properties.Settings.Default.BbcSoundsEnableScrobbling
+                            && newInfo.IsMusicTrack
+                            && !newInfo.IsPaused
+                            && !string.IsNullOrWhiteSpace(newInfo.SongName)
+                            && !string.IsNullOrWhiteSpace(newInfo.SongArtist));
 
-                    // ListenBrainz scrobble update
-                    if (AMWin_RichPresence.Properties.Settings.Default.ListenBrainzEnable) {
-                        listenBrainzScrobblerClient.Scrobbleit(newInfo);
+                    if (shouldScrobble) {
+                        if (lastScrobbledSource != null && lastScrobbledSource != newInfo.Source) {
+                            lastFmScrobblerClient.ResetCurrentSong();
+                            listenBrainzScrobblerClient.ResetCurrentSong();
+                        }
+                        lastScrobbledSource = newInfo.Source;
+
+                        // Last.FM scrobble update
+                        if (AMWin_RichPresence.Properties.Settings.Default.LastfmEnable) {
+                            lastFmScrobblerClient.Scrobbleit(newInfo);
+                        }
+
+                        // ListenBrainz scrobble update
+                        if (AMWin_RichPresence.Properties.Settings.Default.ListenBrainzEnable) {
+                            listenBrainzScrobblerClient.Scrobbleit(newInfo);
+                        }
+                    } else if (newInfo.Source == MediaSourceType.BbcSounds && !newInfo.IsMusicTrack && lastScrobbledSource == MediaSourceType.BbcSounds) {
+                        lastFmScrobblerClient.ResetCurrentSong();
+                        listenBrainzScrobblerClient.ResetCurrentSong();
+                        lastScrobbledSource = null;
                     }
                 } else {
                     discordClient.Disable();
+                    if (lastScrobbledSource == MediaSourceType.BbcSounds) {
+                        lastFmScrobblerClient.ResetCurrentSong();
+                        listenBrainzScrobblerClient.ResetCurrentSong();
+                        lastScrobbledSource = null;
+                    }
                 }
             }, logger);
         }
@@ -177,6 +218,7 @@ namespace AMWin_RichPresence {
         }
 
         private void Application_Exit(object sender, ExitEventArgs e) {
+            playbackMonitor.Dispose();
             taskbarIcon?.Dispose();
             discordClient.Disable();
             logger?.Log("Application finished");
@@ -188,6 +230,15 @@ namespace AMWin_RichPresence {
 
         internal void UpdateDiscordClientPreference(DiscordClientType newClient) {
             discordClient.SetPreferredClient(newClient);
+        }
+
+        internal void UpdateBbcSoundsEnabled(bool enabled) {
+            playbackMonitor.EnableBbcSounds = enabled;
+            playbackMonitor.TriggerRefresh();
+        }
+
+        internal void UpdateBbcSoundsDiscordClientId(string clientId) {
+            discordClient.SetBbcSoundsClientId(clientId);
         }
 
         internal async Task<bool> UpdateLastfmCreds() {
@@ -202,6 +253,8 @@ namespace AMWin_RichPresence {
             var region = AMWin_RichPresence.Properties.Settings.Default.AppleMusicRegion;
             logger?.Log($"Changed region to {region}");
             amScraper.ChangeRegion(region);
+            bbcScraper.ChangeRegion(region);
+            playbackMonitor.TriggerRefresh();
         }
 
         internal void UpdateScraperPreferences(bool composerAsArtist) {

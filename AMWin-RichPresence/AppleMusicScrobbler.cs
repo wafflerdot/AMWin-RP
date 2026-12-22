@@ -88,6 +88,15 @@ namespace AMWin_RichPresence {
 
         protected abstract Task ScrobbleSong(string artist, string album, string song);
 
+        public void ResetCurrentSong() {
+            lastSongID = null;
+            elapsedSeconds = 0;
+            hasScrobbled = false;
+            nowPlayingSent = false;
+            lastSongProgress = 0;
+            scrobbleInProgress = false;
+        }
+
         public async void Scrobbleit(AppleMusicInfo info) {
             // This gets called every five seconds (Constants.RefreshPeriod) when a song is playing. There are some rules before we want to scrobble.
             // First, when the song changes, start start "our" timer over at 0.  Every time this gets called, increment by five seconds (RefreshPeriod).
@@ -99,8 +108,19 @@ namespace AMWin_RichPresence {
 
             try {
                 var thisSongID = info.SongArtist + info.SongName + info.SongAlbum;
-                var webScraper = new AppleMusicWebScraper(info.SongName, info.SongAlbum, info.SongArtist, region);
-                var artist = Properties.Settings.Default.LastfmScrobblePrimaryArtist ? (await webScraper.GetArtistList()).FirstOrDefault(info.SongArtist) : info.SongArtist;
+                string artist;
+                if (Properties.Settings.Default.LastfmScrobblePrimaryArtist) {
+                    if (info.ArtistList != null) {
+                        artist = info.ArtistList.FirstOrDefault(info.SongArtist);
+                    } else if (info.Source == MediaSourceType.AppleMusic) {
+                        var webScraper = new AppleMusicWebScraper(info.SongName, info.SongAlbum, info.SongArtist, region);
+                        artist = (await webScraper.GetArtistList()).FirstOrDefault(info.SongArtist);
+                    } else {
+                        artist = info.SongArtist;
+                    }
+                } else {
+                    artist = info.SongArtist;
+                }
                 var album = Properties.Settings.Default.LastfmCleanAlbumName ? AlbumCleaner.CleanAlbumName(info.SongAlbum) : info.SongAlbum;
                 var song = Properties.Settings.Default.LastfmCleanSongName ? SongCleaner.CleanSongName(info.SongName) : info.SongName;
 

@@ -5,15 +5,27 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Timers;
 
 namespace AMWin_RichPresence {
 
+    internal enum MediaSourceType {
+        AppleMusic,
+        BbcSounds
+    }
+
     internal class AppleMusicInfo: IEquatable<AppleMusicInfo> {
         // the following fields are only valid if HasSong is true.
         // DateTimes are in UTC.
+        public MediaSourceType Source = MediaSourceType.AppleMusic;
+        public bool IsMusicTrack = true;
+        public bool IsLive = false;
+        public string? StationName = null;
+        public string? StationId = null;
+        public string? ShowName = null;
         public string SongName;
         public string SongSubTitle;
         public string SongAlbum;
@@ -44,7 +56,14 @@ namespace AMWin_RichPresence {
         }
 
         public override string ToString() {
-            var str = $"[AppleMusicInfo] {SongName} by {SongArtist} on {SongAlbum}";
+            var prefix = Source == MediaSourceType.BbcSounds ? "[BbcSounds]" : "[AppleMusicInfo]";
+            var str = $"{prefix} {SongName} by {SongArtist} on {SongAlbum}";
+            if (!string.IsNullOrEmpty(StationName)) {
+                str += $"\n| Station:   {StationName}";
+            }
+            if (!string.IsNullOrEmpty(ShowName)) {
+                str += $"\n| Show:      {ShowName}";
+            }
             if (SongDuration != null) {
                 str += $"\n| Duration:  {SongDuration} sec";
             }
@@ -58,7 +77,12 @@ namespace AMWin_RichPresence {
         }
 
         public bool Equals(AppleMusicInfo? other) {
-            return other is not null && other!.SongName == SongName && other!.SongArtist == SongArtist && other!.SongSubTitle == SongSubTitle;
+            return other is not null
+                && other.Source == Source
+                && other.SongName == SongName
+                && other.SongArtist == SongArtist
+                && other.SongSubTitle == SongSubTitle
+                && other.IsMusicTrack == IsMusicTrack;
         }
         public override bool Equals(object? obj) => Equals(obj as AppleMusicInfo);
         public static bool operator == (AppleMusicInfo? a1, AppleMusicInfo? a2) {
@@ -75,7 +99,7 @@ namespace AMWin_RichPresence {
         }
 
         public override int GetHashCode() {
-            return SongName.GetHashCode() ^ SongArtist.GetHashCode() ^ SongSubTitle.GetHashCode();
+            return HashCode.Combine(Source, SongName, SongArtist, SongSubTitle, IsMusicTrack);
         }
     }
 
@@ -96,7 +120,7 @@ namespace AMWin_RichPresence {
 
         public delegate void RefreshHandler(AppleMusicInfo? newInfo);
         string? lastFmApiKey;
-        Timer timer;
+        Timer? timer;
         RefreshHandler refreshHandler;
         AppleMusicInfo? currentSong;
         public bool composerAsArtist; // for classical music, treat composer (not performer) as artist
@@ -106,7 +130,7 @@ namespace AMWin_RichPresence {
         WebReqFailCounters webReqFails = new();
         LRCLibClient lrclibClient;
 
-        public AppleMusicClientScraper(string? lastFmApiKey, int refreshPeriodInSec, bool composerAsArtist, string appleMusicRegion, RefreshHandler refreshHandler, Logger? logger = null) {
+        public AppleMusicClientScraper(string? lastFmApiKey, int refreshPeriodInSec, bool composerAsArtist, string appleMusicRegion, RefreshHandler refreshHandler, Logger? logger = null, bool startTimer = true) {
             this.refreshHandler = refreshHandler;
             this.logger = logger;
             this.lastFmApiKey = lastFmApiKey;
@@ -114,28 +138,38 @@ namespace AMWin_RichPresence {
             this.appleMusicRegion = appleMusicRegion;
             this.lrclibClient = new LRCLibClient(logger);
 
-            timer = new Timer(refreshPeriodInSec * 1000);
-            timer.Elapsed += Refresh;
-            Refresh(this, null);
-            timer.Start();
+            if (startTimer) {
+                timer = new Timer(refreshPeriodInSec * 1000);
+                timer.Elapsed += Refresh;
+                Refresh(this, null);
+                timer.Start();
+            }
         }
 
         ~AppleMusicClientScraper() {
-            timer.Elapsed -= Refresh;
+            if (timer != null) {
+                timer.Elapsed -= Refresh;
+            }
         }
 
         public void ChangeRegion(string region) {
             this.appleMusicRegion = region;
-            Refresh(this, null);
+            if (timer != null) {
+                Refresh(this, null);
+            }
         }
 
-        public async void Refresh(object? source, ElapsedEventArgs? e) {
+        public async Task<AppleMusicInfo?> ScrapeOnceAsync() {
             try {
                 await GetAppleMusicInfo();
             } catch (Exception ex) {
                 logger?.Log($"Something went wrong while scraping: {ex}");
             }
-            refreshHandler(currentSong);
+            return currentSong;
+        }
+
+        public async void Refresh(object? source, ElapsedEventArgs? e) {
+            refreshHandler(await ScrapeOnceAsync());
         }
 
         public async Task GetAppleMusicInfo() {
@@ -516,6 +550,21 @@ namespace AMWin_RichPresence {
 
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        public static string GetWindowTitle(IntPtr hWnd) {
+            int length = GetWindowTextLength(hWnd);
+            if (length <= 0) {
+                return string.Empty;
+            }
+            var buffer = new StringBuilder(length + 1);
+            return GetWindowText(hWnd, buffer, buffer.Capacity) > 0 ? buffer.ToString() : string.Empty;
+        }
 
         // includes windows that got cloaked or parked off-screen by a display change
         public static List<IntPtr> GetTopLevelWindows(ICollection<int> processIds) {

@@ -69,6 +69,15 @@ namespace AMWin_RichPresence.Properties {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Listen on BBC Sounds.
+        /// </summary>
+        public static string DiscordButton_ListenOnBbcSounds {
+            get {
+                return ResourceManager.GetString("DiscordButton_ListenOnBbcSounds", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to View Artist.
         /// </summary>
         public static string DiscordButton_ViewArtist {
@@ -821,6 +830,69 @@ namespace AMWin_RichPresence.Properties {
         public static string Taskbar_Settings_Title {
             get {
                 return ResourceManager.GetString("Taskbar_Settings_Title", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to BBC Sounds (WebCatalog).
+        /// </summary>
+        public static string Settings_BbcSounds_SectionTitle {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_SectionTitle", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Detect BBC Sounds running in a standalone WebCatalog app or WebCatalog Desktop Space via Windows media controls and BBC live radio metadata..
+        /// </summary>
+        public static string Settings_BbcSounds_Description {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_Description", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Scrobble music tracks from BBC Sounds.
+        /// </summary>
+        public static string Settings_BbcSounds_ScrobbleMusic {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_ScrobbleMusic", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Only scrobble identified music tracks to Last.FM and ListenBrainz (skips radio talk segments and podcasts)..
+        /// </summary>
+        public static string Settings_BbcSounds_ScrobbleMusic_Description {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_ScrobbleMusic_Description", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Discord Application ID (optional).
+        /// </summary>
+        public static string Settings_BbcSounds_DiscordClientId {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_DiscordClientId", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Optional Discord App ID named &quot;BBC Sounds&quot; so Discord shows &quot;Listening to BBC Sounds&quot;. Leave blank to fall back to the default ID and show the BBC Radio station name instead..
+        /// </summary>
+        public static string Settings_BbcSounds_DiscordClientId_Description {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_DiscordClientId_Description", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Must be a numeric Discord Application ID.
+        /// </summary>
+        public static string Settings_BbcSounds_DiscordClientId_Error {
+            get {
+                return ResourceManager.GetString("Settings_BbcSounds_DiscordClientId_Error", resourceCulture);
             }
         }
     }

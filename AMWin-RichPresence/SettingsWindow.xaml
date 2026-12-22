@@ -128,6 +128,56 @@
                                     Margin="10 5 0 10" FontSize="12"  VerticalAlignment="Center" TextWrapping="Wrap"
                                     Text="{x:Static properties:Localisation.Settings_General_AppleMusicRegion_Description}"/>
 
+                                <!-- BBC Sounds (WebCatalog) settings -->
+                                <ui:Card Margin="0 15 0 5">
+                                    <StackPanel>
+                                        <DockPanel Margin="0 0 0 7">
+                                            <TextBlock
+                                                FontSize="16" FontWeight="SemiBold" VerticalAlignment="Top"
+                                                Text="{x:Static properties:Localisation.Settings_BbcSounds_SectionTitle}"/>
+                                            <StackPanel HorizontalAlignment="Right">
+                                                <ui:ToggleSwitch
+                                                    x:Name="CheckBox_EnableBbcSounds"
+                                                    IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=EnableBbcSounds, Mode=TwoWay}"
+                                                    Click="CheckBox_EnableBbcSounds_Click"/>
+                                            </StackPanel>
+                                        </DockPanel>
+
+                                        <TextBlock
+                                            Margin="0 0 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_Description}"/>
+
+                                        <CheckBox
+                                            x:Name="CheckBox_BbcSoundsEnableScrobbling"
+                                            IsEnabled="{Binding IsChecked, ElementName=CheckBox_EnableBbcSounds}"
+                                            IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=BbcSoundsEnableScrobbling, Mode=TwoWay}"
+                                            Click="CheckBox_BbcSoundsEnableScrobbling_Click"
+                                            Content="{x:Static properties:Localisation.Settings_BbcSounds_ScrobbleMusic}"/>
+                                        <TextBlock
+                                            Margin="40 0 0 12" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_ScrobbleMusic_Description}"/>
+
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_DiscordClientId}"/>
+                                        <TextBox
+                                            x:Name="TextBox_BbcSoundsDiscordClientId"
+                                            Margin="0 7 0 2"
+                                            FontFamily="Cascadia Mono"
+                                            IsEnabled="{Binding IsChecked, ElementName=CheckBox_EnableBbcSounds}"
+                                            TextChanged="TextBox_BbcSoundsDiscordClientId_TextChanged"
+                                            LostFocus="TextBox_BbcSoundsDiscordClientId_LostFocus"
+                                            KeyDown="TextBox_BbcSoundsDiscordClientId_KeyDown"/>
+                                        <StackPanel x:Name="BbcSoundsDiscordClientIdStatusIcon" Orientation="Horizontal" Visibility="Collapsed">
+                                            <ui:FontIcon Glyph="&#xE783;" FontFamily="Segoe Fluent Icons" Margin="0 4 0 0" FontSize="16"/>
+                                            <TextBlock Margin="5 4 0 0" FontSize="12" Text="{x:Static properties:Localisation.Settings_BbcSounds_DiscordClientId_Error}"/>
+                                        </StackPanel>
+                                        <TextBlock
+                                            Margin="0 5 0 0" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+                                            Text="{x:Static properties:Localisation.Settings_BbcSounds_DiscordClientId_Description}"/>
+                                    </StackPanel>
+                                </ui:Card>
+
                                 <!-- Discord RP settings -->
                                 <TextBlock
                                     x:Name="SectionTitleDiscord"

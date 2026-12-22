@@ -334,5 +334,41 @@ namespace AMWin_RichPresence.Properties {
                 this["DiscordClientPreference"] = value;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool EnableBbcSounds {
+            get {
+                return ((bool)(this["EnableBbcSounds"]));
+            }
+            set {
+                this["EnableBbcSounds"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool BbcSoundsEnableScrobbling {
+            get {
+                return ((bool)(this["BbcSoundsEnableScrobbling"]));
+            }
+            set {
+                this["BbcSoundsEnableScrobbling"] = value;
+            }
+        }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string BbcSoundsDiscordClientId {
+            get {
+                return ((string)(this["BbcSoundsDiscordClientId"]));
+            }
+            set {
+                this["BbcSoundsDiscordClientId"] = value;
+            }
+        }
     }
 }

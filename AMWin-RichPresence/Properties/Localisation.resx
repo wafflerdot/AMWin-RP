@@ -391,4 +391,28 @@
   <data name="Settings_Scrobbling_SectionTitleShort" xml:space="preserve">
     <value>Scrobbling</value>
   </data>
+  <data name="DiscordButton_ListenOnBbcSounds" xml:space="preserve">
+    <value>Listen on BBC Sounds</value>
+  </data>
+  <data name="Settings_BbcSounds_SectionTitle" xml:space="preserve">
+    <value>BBC Sounds (WebCatalog)</value>
+  </data>
+  <data name="Settings_BbcSounds_Description" xml:space="preserve">
+    <value>Detect BBC Sounds running in a standalone WebCatalog app or WebCatalog Desktop Space via Windows media controls and BBC live radio metadata.</value>
+  </data>
+  <data name="Settings_BbcSounds_ScrobbleMusic" xml:space="preserve">
+    <value>Scrobble music tracks from BBC Sounds</value>
+  </data>
+  <data name="Settings_BbcSounds_ScrobbleMusic_Description" xml:space="preserve">
+    <value>Only scrobble identified music tracks to Last.FM and ListenBrainz (skips radio talk segments and podcasts).</value>
+  </data>
+  <data name="Settings_BbcSounds_DiscordClientId" xml:space="preserve">
+    <value>Discord Application ID (optional)</value>
+  </data>
+  <data name="Settings_BbcSounds_DiscordClientId_Description" xml:space="preserve">
+    <value>Optional Discord App ID named "BBC Sounds" so Discord shows "Listening to BBC Sounds". Leave blank to fall back to the default ID and show the BBC Radio station name instead.</value>
+  </data>
+  <data name="Settings_BbcSounds_DiscordClientId_Error" xml:space="preserve">
+    <value>Must be a numeric Discord Application ID</value>
+  </data>
 </root>

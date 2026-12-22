@@ -39,6 +39,10 @@ namespace AMWin_RichPresence {
 
             Image_GitHub.Source = new BitmapImage(new Uri(imagePath, UriKind.Relative));
             AppleMusicRegion.Text = Properties.Settings.Default.AppleMusicRegion.ToUpper();
+            TextBox_BbcSoundsDiscordClientId.Text = Properties.Settings.Default.BbcSoundsDiscordClientId;
+            BbcSoundsDiscordClientIdStatusIcon.Visibility = AppleMusicDiscordClient.IsValidClientId(TextBox_BbcSoundsDiscordClientId.Text)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
             LastfmPassword.Password = GetLastFMPassword();
         }
 
@@ -165,6 +169,44 @@ namespace AMWin_RichPresence {
             if (e.Key == System.Windows.Input.Key.Enter) {
                 UpdateAppleMusicRegion();
             }
+        }
+
+        private void CheckBox_EnableBbcSounds_Click(object sender, RoutedEventArgs e) {
+            SaveSettings();
+            ((App)Application.Current).UpdateBbcSoundsEnabled(CheckBox_EnableBbcSounds.IsChecked == true);
+        }
+
+        private void CheckBox_BbcSoundsEnableScrobbling_Click(object sender, RoutedEventArgs e) {
+            SaveSettings();
+        }
+
+        private void TextBox_BbcSoundsDiscordClientId_TextChanged(object sender, TextChangedEventArgs e) {
+            BbcSoundsDiscordClientIdStatusIcon.Visibility = AppleMusicDiscordClient.IsValidClientId(TextBox_BbcSoundsDiscordClientId.Text)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        private void TextBox_BbcSoundsDiscordClientId_LostFocus(object sender, RoutedEventArgs e) {
+            UpdateBbcSoundsDiscordClientId();
+        }
+
+        private void TextBox_BbcSoundsDiscordClientId_KeyDown(object sender, System.Windows.Input.KeyEventArgs e) {
+            if (e.Key == System.Windows.Input.Key.Enter) {
+                UpdateBbcSoundsDiscordClientId();
+            }
+        }
+
+        private void UpdateBbcSoundsDiscordClientId() {
+            var raw = TextBox_BbcSoundsDiscordClientId.Text.Trim();
+            if (AppleMusicDiscordClient.IsValidClientId(raw)) {
+                Properties.Settings.Default.BbcSoundsDiscordClientId = raw;
+                TextBox_BbcSoundsDiscordClientId.Text = raw;
+                SaveSettings();
+                ((App)Application.Current).UpdateBbcSoundsDiscordClientId(raw);
+            } else {
+                TextBox_BbcSoundsDiscordClientId.Text = Properties.Settings.Default.BbcSoundsDiscordClientId;
+            }
+            BbcSoundsDiscordClientIdStatusIcon.Visibility = Visibility.Collapsed;
         }
 
         private void CheckBox_EnableDiscordRP_Click(object sender, RoutedEventArgs e) {
