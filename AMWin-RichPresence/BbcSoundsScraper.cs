@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Media.Control;
 
@@ -53,6 +54,7 @@ namespace AMWin_RichPresence {
         private AppleMusicInfo? currentSong;
         private BbcStationInfo? lastLiveStation;
         private DateTime? currentTrackStartedUtc;
+        private string? lastMatchedSessionLog;
         private int coverArtFails;
         private int durationFails;
 
@@ -98,11 +100,55 @@ namespace AMWin_RichPresence {
                 return null;
             }
 
+            // Pre-filter SMTC sessions before enumerating any windows or querying process paths
+            var candidateSessions = new List<(GlobalSystemMediaTransportControlsSession Session, string Aumid, GlobalSystemMediaTransportControlsSessionPlaybackStatus Status)>();
+            foreach (var session in sessions) {
+                GlobalSystemMediaTransportControlsSessionPlaybackStatus status;
+                string aumid;
+                try {
+                    aumid = session.SourceAppUserModelId ?? "";
+                    var playbackInfo = session.GetPlaybackInfo();
+                    status = playbackInfo?.PlaybackStatus ?? GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed;
+                } catch (Exception ex) {
+                    logger?.Log($"[BbcSounds] Could not read SMTC playback info: {ex.Message}");
+                    continue;
+                }
+
+                if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed
+                    || status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped) {
+                    continue;
+                }
+
+                if (ExcludedAumidTokens.Any(token => aumid.Contains(token, StringComparison.OrdinalIgnoreCase))) {
+                    continue;
+                }
+
+                bool isStandaloneBbcAumid = IsStandaloneBbcAumid(aumid);
+                bool isPotentialHost = isStandaloneBbcAumid
+                    || aumid.Contains("webcatalog", StringComparison.OrdinalIgnoreCase)
+                    || aumid.Contains("electron", StringComparison.OrdinalIgnoreCase);
+
+                if (isPotentialHost) {
+                    candidateSessions.Add((session, aumid, status));
+                }
+            }
+
+            if (candidateSessions.Count == 0) {
+                ResetState();
+                return null;
+            }
+
             var (webCatalogProcessIds, standaloneBbcProcessIds, bbcWindowTitles) = FindWebCatalogWindows();
 
             MatchedSession? bestMatch = null;
-            foreach (var session in sessions) {
-                var candidate = await TryMatchSessionAsync(session, webCatalogProcessIds, standaloneBbcProcessIds, bbcWindowTitles);
+            foreach (var candidateInfo in candidateSessions) {
+                var candidate = await TryMatchSessionAsync(
+                    candidateInfo.Session,
+                    candidateInfo.Aumid,
+                    candidateInfo.Status,
+                    webCatalogProcessIds,
+                    standaloneBbcProcessIds,
+                    bbcWindowTitles);
                 if (candidate == null) {
                     continue;
                 }
@@ -121,7 +167,11 @@ namespace AMWin_RichPresence {
             }
 
             var titleLog = bbcWindowTitles.Count > 0 ? string.Join(" | ", bbcWindowTitles) : "(none)";
-            logger?.Log($"[BbcSounds] Matched SMTC AUMID='{bestMatch.Aumid}' Status={bestMatch.Status} Title='{bestMatch.Title}' Artist='{bestMatch.Artist}' Album='{bestMatch.Album}' Windows='{titleLog}'");
+            var sessionLog = $"[BbcSounds] Matched SMTC AUMID='{bestMatch.Aumid}' Status={bestMatch.Status} Title='{bestMatch.Title}' Artist='{bestMatch.Artist}' Album='{bestMatch.Album}' Windows='{titleLog}'";
+            if (sessionLog != lastMatchedSessionLog) {
+                lastMatchedSessionLog = sessionLog;
+                logger?.Log(sessionLog);
+            }
 
             var metadataCandidates = new[] {
                 bestMatch.Title,
@@ -273,7 +323,12 @@ namespace AMWin_RichPresence {
 
             if (needArt || needDuration) {
                 var webScraper = new AppleMusicWebScraper(currentSong.SongName, "", currentSong.SongArtist, appleMusicRegion, logger, lastFmApiKey);
-                await Task.WhenAny(FetchFallbacksAsync(webScraper, needArt, needDuration), Task.Delay(2000));
+                using var delayCts = new CancellationTokenSource();
+                var fetchTask = FetchFallbacksAsync(webScraper, needArt, needDuration);
+                var delayTask = Task.Delay(2000, delayCts.Token);
+                if (await Task.WhenAny(fetchTask, delayTask) == fetchTask) {
+                    delayCts.Cancel();
+                }
             }
 
             if (currentSong.CoverArtUrl == null && !string.IsNullOrWhiteSpace(broadcastArtworkFallback)) {
@@ -362,31 +417,19 @@ namespace AMWin_RichPresence {
             return info;
         }
 
+        private static bool IsStandaloneBbcAumid(string aumid) {
+            return aumid.Contains("bbc sounds", StringComparison.OrdinalIgnoreCase)
+                || aumid.Contains("bbc-sounds", StringComparison.OrdinalIgnoreCase)
+                || aumid.Contains("bbcsounds", StringComparison.OrdinalIgnoreCase);
+        }
+
         private async Task<MatchedSession?> TryMatchSessionAsync(
             GlobalSystemMediaTransportControlsSession session,
+            string aumid,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus status,
             HashSet<int> webCatalogProcessIds,
             HashSet<int> standaloneBbcProcessIds,
             List<string> bbcWindowTitles) {
-
-            GlobalSystemMediaTransportControlsSessionPlaybackStatus status;
-            string aumid;
-            try {
-                aumid = session.SourceAppUserModelId ?? "";
-                var playbackInfo = session.GetPlaybackInfo();
-                status = playbackInfo?.PlaybackStatus ?? GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed;
-            } catch (Exception ex) {
-                logger?.Log($"[BbcSounds] Could not read SMTC playback info: {ex.Message}");
-                return null;
-            }
-
-            if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed
-                || status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped) {
-                return null;
-            }
-
-            if (ExcludedAumidTokens.Any(token => aumid.Contains(token, StringComparison.OrdinalIgnoreCase))) {
-                return null;
-            }
 
             GlobalSystemMediaTransportControlsSessionMediaProperties? props;
             try {
@@ -402,9 +445,7 @@ namespace AMWin_RichPresence {
             var albumArtist = props?.AlbumArtist ?? "";
             var subtitle = props?.Subtitle ?? "";
 
-            bool isStandaloneBbcAumid = aumid.Contains("bbc sounds", StringComparison.OrdinalIgnoreCase)
-                || aumid.Contains("bbc-sounds", StringComparison.OrdinalIgnoreCase)
-                || aumid.Contains("bbcsounds", StringComparison.OrdinalIgnoreCase);
+            bool isStandaloneBbcAumid = IsStandaloneBbcAumid(aumid);
 
             bool isWebCatalogHost = aumid.Contains("webcatalog", StringComparison.OrdinalIgnoreCase)
                 || (aumid.Contains("electron", StringComparison.OrdinalIgnoreCase)
@@ -434,54 +475,43 @@ namespace AMWin_RichPresence {
             };
         }
 
-        private (HashSet<int> WebCatalogPids, HashSet<int> StandaloneBbcPids, List<string> BbcWindowTitles) FindWebCatalogWindows() {
+        private static (HashSet<int> WebCatalogPids, HashSet<int> StandaloneBbcPids, List<string> BbcWindowTitles) FindWebCatalogWindows() {
             var webCatalogPids = new HashSet<int>();
             var standaloneBbcPids = new HashSet<int>();
             var bbcWindowTitles = new List<string>();
+            var imagePathCache = new Dictionary<int, string?>();
 
-            var processes = Process.GetProcesses();
-            try {
-                foreach (var p in processes) {
-                    try {
-                        var name = p.ProcessName;
-                        if (string.IsNullOrEmpty(name)) {
-                            continue;
-                        }
-                        if (name.Contains("webcatalog", StringComparison.OrdinalIgnoreCase)) {
-                            webCatalogPids.Add(p.Id);
-                        } else if (name.Contains("bbc sounds", StringComparison.OrdinalIgnoreCase)
-                            || name.Contains("bbcsounds", StringComparison.OrdinalIgnoreCase)
-                            || name.Contains("bbc-sounds", StringComparison.OrdinalIgnoreCase)) {
-                            standaloneBbcPids.Add(p.Id);
-                        }
-                    } catch {
-                        // Ignore processes that exit mid-enumeration
-                    }
+            foreach (var (processId, windowTitle) in Win32.GetVisibleTopLevelWindowTitles()) {
+                if (!imagePathCache.TryGetValue(processId, out var imagePath)) {
+                    imagePath = Win32.GetProcessImagePath(processId);
+                    imagePathCache[processId] = imagePath;
                 }
-            } finally {
-                foreach (var p in processes) {
-                    p.Dispose();
-                }
-            }
 
-            var allCandidatePids = new HashSet<int>(webCatalogPids);
-            allCandidatePids.UnionWith(standaloneBbcPids);
-
-            if (allCandidatePids.Count == 0) {
-                return (webCatalogPids, standaloneBbcPids, bbcWindowTitles);
-            }
-
-            foreach (var hWnd in Win32.GetTopLevelWindows(allCandidatePids)) {
-                var windowTitle = Win32.GetWindowTitle(hWnd);
-                if (string.IsNullOrWhiteSpace(windowTitle)) {
+                if (string.IsNullOrEmpty(imagePath)) {
                     continue;
                 }
 
+                var exeName = Path.GetFileNameWithoutExtension(imagePath);
+                bool isWebCatalog = exeName.Contains("webcatalog", StringComparison.OrdinalIgnoreCase)
+                    || imagePath.Contains(@"\webcatalog\", StringComparison.OrdinalIgnoreCase);
+                bool isStandaloneBbc = exeName.Contains("bbc sounds", StringComparison.OrdinalIgnoreCase)
+                    || exeName.Contains("bbcsounds", StringComparison.OrdinalIgnoreCase)
+                    || exeName.Contains("bbc-sounds", StringComparison.OrdinalIgnoreCase);
+
+                if (!isWebCatalog && !isStandaloneBbc) {
+                    continue;
+                }
+
+                if (isWebCatalog) {
+                    webCatalogPids.Add(processId);
+                }
+                if (isStandaloneBbc) {
+                    standaloneBbcPids.Add(processId);
+                }
+
                 bool matchesBbcTitle = BbcIndicatorTokens.Any(token => windowTitle.Contains(token, StringComparison.OrdinalIgnoreCase));
-                if (matchesBbcTitle || standaloneBbcPids.Count > 0) {
-                    if (matchesBbcTitle || windowTitle.Contains("BBC", StringComparison.OrdinalIgnoreCase)) {
-                        bbcWindowTitles.Add(windowTitle);
-                    }
+                if (matchesBbcTitle || (isStandaloneBbc && windowTitle.Contains("BBC", StringComparison.OrdinalIgnoreCase))) {
+                    bbcWindowTitles.Add(windowTitle);
                 }
             }
 
@@ -629,6 +659,7 @@ namespace AMWin_RichPresence {
             currentSong = null;
             lastLiveStation = null;
             currentTrackStartedUtc = null;
+            lastMatchedSessionLog = null;
         }
 
         private readonly struct TimelineInfo {

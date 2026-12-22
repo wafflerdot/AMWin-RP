@@ -202,14 +202,35 @@ namespace AMWin_RichPresence {
 
             foreach (var text in candidates) {
                 foreach (var entry in sortedAliases) {
-                    var pattern = $@"(?<![A-Za-z0-9]){Regex.Escape(entry.Key)}(?![A-Za-z0-9])";
-                    if (Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase)) {
+                    if (ContainsWholeToken(text, entry.Key)) {
                         return entry.Value;
                     }
                 }
             }
 
             return null;
+        }
+
+        private static bool ContainsWholeToken(string text, string token) {
+            int startIndex = 0;
+            while (startIndex <= text.Length - token.Length) {
+                int idx = text.IndexOf(token, startIndex, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) {
+                    return false;
+                }
+                bool leftOk = idx == 0 || !IsAsciiAlphaNum(text[idx - 1]);
+                int end = idx + token.Length;
+                bool rightOk = end == text.Length || !IsAsciiAlphaNum(text[end]);
+                if (leftOk && rightOk) {
+                    return true;
+                }
+                startIndex = idx + 1;
+            }
+            return false;
+        }
+
+        private static bool IsAsciiAlphaNum(char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
         }
 
         public async Task<BbcLiveState?> GetLiveStateAsync(BbcStationInfo station) {

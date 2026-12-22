@@ -6,15 +6,26 @@ namespace AMWin_RichPresence {
 
         private SettingsWindow? settingsWindow;
 
-        private void ShowWindow() {
-            try {
-                settingsWindow!.Show();
-                settingsWindow!.Focus();
-            } catch (Exception e) when (e is NullReferenceException || e is InvalidOperationException) {
-                settingsWindow = new SettingsWindow();
-                settingsWindow.Show();
-                settingsWindow.Focus();
+        private void SettingsWindow_Closed(object? sender, EventArgs e) {
+            if (settingsWindow != null) {
+                settingsWindow.Closed -= SettingsWindow_Closed;
+                settingsWindow = null;
             }
+        }
+
+        private void ShowWindow() {
+            if (settingsWindow == null) {
+                settingsWindow = new SettingsWindow();
+                settingsWindow.Closed += SettingsWindow_Closed;
+                settingsWindow.Show();
+            } else {
+                if (settingsWindow.WindowState == WindowState.Minimized) {
+                    settingsWindow.WindowState = WindowState.Normal;
+                }
+                settingsWindow.Show();
+            }
+            settingsWindow.Activate();
+            settingsWindow.Focus();
         }
 
         internal void TaskbarIcon_DoubleClick(object sender, RoutedEventArgs e) {

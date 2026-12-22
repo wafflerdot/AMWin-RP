@@ -7,8 +7,10 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Timers;
+using Timer = System.Timers.Timer;
 
 namespace AMWin_RichPresence {
 
@@ -127,6 +129,7 @@ namespace AMWin_RichPresence {
         public bool composerAsArtist; // for classical music, treat composer (not performer) as artist
         Logger? logger;
         double? previousSongProgress;
+        bool wasUsingMiniPlayer;
         string appleMusicRegion;
         WebReqFailCounters webReqFails = new();
         LRCLibClient lrclibClient;
@@ -181,6 +184,7 @@ namespace AMWin_RichPresence {
             }
             if (processIds.Count == 0) {
                 logger?.Log("Could not find an AppleMusic.exe process");
+                wasUsingMiniPlayer = false;
                 currentSong = null;
                 return;
             }
@@ -222,12 +226,14 @@ namespace AMWin_RichPresence {
                 }
             }
 
-            if (isMiniPlayer) {
+            if (isMiniPlayer && !wasUsingMiniPlayer) {
                 logger?.Log("Using Mini Player");
             }
+            wasUsingMiniPlayer = isMiniPlayer;
 
             if (amSongPanel == null) {
                 logger?.Log("Apple Music song panel is not initialised or missing");
+                wasUsingMiniPlayer = false;
                 currentSong = null;
                 return;
             }
@@ -304,9 +310,6 @@ namespace AMWin_RichPresence {
                 previousSongProgress = null;
             }
 
-            // when searching for song info, use the performer as the artist instead of composer
-            var webScraper = new AppleMusicWebScraper(songName, songAlbum, songPerformer ?? songArtist, appleMusicRegion, logger, lastFmApiKey);
-
             // ================================================
             //  Get song playback status
             // ------------------------------------------------
@@ -344,9 +347,40 @@ namespace AMWin_RichPresence {
                 currentSong.PlaybackEnd = DateTime.UtcNow + new TimeSpan(0, 0, remainingDuration ?? 0);
             }
 
-            // potentially slow HTTP request
-            // wait up to 2s for the req to finish
-            await Task.WhenAny(DoWebScrapes(webScraper, songProgressPercent), Task.Delay(2000));
+            UpdateTimestampsFromDuration(songProgressPercent);
+
+            bool needsWebScrape =
+                (currentSong.SongDuration == null && webReqFails.SongDuration < webReqFails.MaxFails)
+                || (currentSong.CoverArtUrl == null && webReqFails.AlbumArt < webReqFails.MaxFails)
+                || (currentSong.ArtistList == null && webReqFails.ArtistList < webReqFails.MaxFails)
+                || (currentSong.SongUrl == null && webReqFails.SongUrl < webReqFails.MaxFails)
+                || (currentSong.ArtistUrl == null && webReqFails.ArtistUrl < webReqFails.MaxFails)
+                || (!currentSong.LyricsSearched && AMWin_RichPresence.Properties.Settings.Default.EnableSyncLyrics);
+
+            if (needsWebScrape) {
+                // when searching for song info, use the performer as the artist instead of composer
+                var webScraper = new AppleMusicWebScraper(songName, songAlbum, songPerformer ?? songArtist, appleMusicRegion, logger, lastFmApiKey);
+
+                // potentially slow HTTP request — wait up to 2s and cancel delay timer on early completion
+                using var delayCts = new CancellationTokenSource();
+                var scrapeTask = DoWebScrapes(webScraper, songProgressPercent);
+                var delayTask = Task.Delay(2000, delayCts.Token);
+                if (await Task.WhenAny(scrapeTask, delayTask) == scrapeTask) {
+                    delayCts.Cancel();
+                }
+            }
+        }
+
+        private void UpdateTimestampsFromDuration(double songProgressPercent) {
+            if (currentSong?.SongDuration == null) {
+                return;
+            }
+            int currentTime = (int)(songProgressPercent * currentSong.SongDuration);
+            int remainingDuration = (int)((1 - songProgressPercent) * currentSong.SongDuration);
+
+            currentSong.CurrentTime = currentTime;
+            currentSong.PlaybackStart = DateTime.UtcNow - new TimeSpan(0, 0, currentTime);
+            currentSong.PlaybackEnd = DateTime.UtcNow + new TimeSpan(0, 0, remainingDuration);
         }
 
 
@@ -369,14 +403,7 @@ namespace AMWin_RichPresence {
                 currentSong.SongDuration = ParseTimeString(result);
             }
 
-            if (currentSong.SongDuration != null) {
-                int currentTime = (int)(songProgressPercent * currentSong.SongDuration);
-                int remainingDuration = (int)((1 - songProgressPercent) * currentSong.SongDuration);
-
-                currentSong.CurrentTime = currentTime;
-                currentSong.PlaybackStart = DateTime.UtcNow - new TimeSpan(0, 0, (int)currentTime);
-                currentSong.PlaybackEnd = DateTime.UtcNow + new TimeSpan(0, 0, (int)remainingDuration);
-            }
+            UpdateTimestampsFromDuration(songProgressPercent);
 
             // ================================================
             //  Get song cover art  
@@ -557,6 +584,51 @@ namespace AMWin_RichPresence {
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        public static string? GetProcessImagePath(int processId) {
+            var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)processId);
+            if (handle == IntPtr.Zero) {
+                return null;
+            }
+            try {
+                var buffer = new StringBuilder(1024);
+                uint size = (uint)buffer.Capacity;
+                return QueryFullProcessImageName(handle, 0, buffer, ref size) ? buffer.ToString() : null;
+            } finally {
+                CloseHandle(handle);
+            }
+        }
+
+        public static List<(int ProcessId, string Title)> GetVisibleTopLevelWindowTitles() {
+            var result = new List<(int ProcessId, string Title)>();
+            EnumWindows((hWnd, _) => {
+                if (!IsWindowVisible(hWnd)) {
+                    return true;
+                }
+                int length = GetWindowTextLength(hWnd);
+                if (length <= 0) {
+                    return true;
+                }
+                var buffer = new StringBuilder(length + 1);
+                if (GetWindowText(hWnd, buffer, buffer.Capacity) > 0) {
+                    GetWindowThreadProcessId(hWnd, out var processId);
+                    result.Add(((int)processId, buffer.ToString()));
+                }
+                return true;
+            }, IntPtr.Zero);
+            return result;
+        }
 
         public static string GetWindowTitle(IntPtr hWnd) {
             int length = GetWindowTextLength(hWnd);

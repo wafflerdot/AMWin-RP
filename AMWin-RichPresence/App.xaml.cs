@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using Localisation = AMWin_RichPresence.Properties.Localisation;
 using MessageBox = Wpf.Ui.Controls.MessageBox;
 using MessageBoxResult = Wpf.Ui.Controls.MessageBoxResult;
@@ -86,6 +88,7 @@ namespace AMWin_RichPresence {
         }
 
         public App() {
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             ApplyLanguagePreference();
 
             // make logger

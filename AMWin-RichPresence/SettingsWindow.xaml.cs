@@ -506,5 +506,13 @@ namespace AMWin_RichPresence {
                 SectionTitleScrobbling.TranslatePoint(new Point(0, 0), ScrollViewerTop).Y
             );
         }
+
+        protected override void OnClosed(EventArgs e) {
+            SystemThemeWatcher.UnWatch(this);
+            base.OnClosed(e);
+            Application.Current?.Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => GC.Collect(2, GCCollectionMode.Aggressive, blocking: false, compacting: true)));
+        }
     }
 }

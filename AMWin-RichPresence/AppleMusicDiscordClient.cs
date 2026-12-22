@@ -15,6 +15,52 @@ internal class AppleMusicDiscordClient {
         return (RPStatusDisplayOptions)i;
     }
 
+    private sealed record PresenceSnapshot(
+        string ActiveClientId,
+        bool WasConnected,
+        string Details,
+        string State,
+        string LargeImageKey,
+        string LargeImageText,
+        string SmallImageKey,
+        string SmallImageText,
+        StatusDisplayType StatusDisplay,
+        string? Button1Label,
+        string? Button1Url,
+        string? Button2Label,
+        string? Button2Url,
+        DateTime? StartUtc,
+        DateTime? EndUtc
+    ) {
+        public bool IsEquivalentTo(PresenceSnapshot other) {
+            return ActiveClientId == other.ActiveClientId
+                && WasConnected == other.WasConnected
+                && Details == other.Details
+                && State == other.State
+                && LargeImageKey == other.LargeImageKey
+                && LargeImageText == other.LargeImageText
+                && SmallImageKey == other.SmallImageKey
+                && SmallImageText == other.SmallImageText
+                && StatusDisplay == other.StatusDisplay
+                && Button1Label == other.Button1Label
+                && Button1Url == other.Button1Url
+                && Button2Label == other.Button2Label
+                && Button2Url == other.Button2Url
+                && TimestampsClose(StartUtc, other.StartUtc)
+                && TimestampsClose(EndUtc, other.EndUtc);
+        }
+
+        private static bool TimestampsClose(DateTime? a, DateTime? b) {
+            if (a.HasValue != b.HasValue) {
+                return false;
+            }
+            if (!a.HasValue) {
+                return true;
+            }
+            return Math.Abs((a.Value - b.Value).TotalSeconds) <= 2.0;
+        }
+    }
+
     public RPStatusDisplayOptions statusDisplayOptions;
     DiscordRpcClient? client;
     string defaultClientID;
@@ -26,6 +72,7 @@ internal class AppleMusicDiscordClient {
     string? songLyrics = null;
     volatile bool isConnected = false;
     DiscordClientType preferredClient;
+    PresenceSnapshot? lastSentPresence = null;
 
     public AppleMusicDiscordClient(
         string discordClientID,
@@ -142,64 +189,46 @@ internal class AppleMusicDiscordClient {
             songLyrics = null;
         }
 
-        try {
-            var rp = new RichPresence() {
-                Details = songName,
-                State = songArtist,
-                Assets = new Assets() {
-                    LargeImageKey = (showBigImage ? amInfo.CoverArtUrl : null) ?? Constants.DiscordAppleMusicImageKey ?? "",
-                    LargeImageText = songLyrics ?? (showAlbumTitle ? songAlbum : ""),
-                    SmallImageKey = "",
-                    SmallImageText = ""
-                },
-                Type = ActivityType.Listening,
-                StatusDisplay = statusDisplay,
-            };
+        string largeImageKey = (showBigImage ? amInfo.CoverArtUrl : null) ?? Constants.DiscordAppleMusicImageKey ?? "";
+        string largeImageText = songLyrics ?? (showAlbumTitle ? songAlbum : "");
+        string smallImageKey = "";
+        if (amInfo.IsPaused) {
+            smallImageKey = Constants.DiscordAppleMusicPauseImageKey ?? "";
+        } else if (showSmallImage) {
+            smallImageKey = ((!showBigImage || amInfo.CoverArtUrl == null) ? Constants.DiscordAppleMusicPlayImageKey : Constants.DiscordAppleMusicImageKey) ?? "";
+        }
 
-            var buttons = new List<Button>();
+        var buttons = new List<Button>();
+        if (amInfo.SongUrl != null) {
+            buttons.Add(new Button() {
+                Label = Localisation.DiscordButton_ListenOnAppleMusic,
+                Url = amInfo.SongUrl
+            });
+        }
+        if (amInfo.ArtistUrl != null) {
+            buttons.Add(new Button() {
+                Label = Localisation.DiscordButton_ViewArtist,
+                Url = amInfo.ArtistUrl
+            });
+        }
 
-            if (amInfo.SongUrl != null) {
-                buttons.Add(new Button() {
-                    Label = Localisation.DiscordButton_ListenOnAppleMusic,
-                    Url = amInfo.SongUrl
-                });
-            }
+        DateTime? startUtc = (!amInfo.IsPaused && amInfo.PlaybackStart != null && amInfo.PlaybackEnd != null)
+            ? amInfo.PlaybackStart
+            : null;
+        DateTime? endUtc = startUtc != null ? amInfo.PlaybackEnd : null;
 
-            if (amInfo.ArtistUrl != null) {
-                buttons.Add(new Button() {
-                    Label = Localisation.DiscordButton_ViewArtist,
-                    Url = amInfo.ArtistUrl
-                });
-            }
-
-            if (buttons.Count > 0) {
-                rp.Buttons = buttons.ToArray();
-            }
-
-            if (amInfo.IsPaused) {
-                rp.Assets.SmallImageKey = Constants.DiscordAppleMusicPauseImageKey ?? "";
-            } else if (showSmallImage) {
-                rp.Assets.SmallImageKey = ((!showBigImage || amInfo.CoverArtUrl == null) ? Constants.DiscordAppleMusicPlayImageKey : Constants.DiscordAppleMusicImageKey) ?? "";
-            }
-
-            // add timestamps, if they're there
-            if (!amInfo.IsPaused && amInfo.PlaybackStart != null && amInfo.PlaybackEnd != null) {
-                rp = rp.WithTimestamps(new Timestamps((DateTime)amInfo.PlaybackStart, (DateTime)amInfo.PlaybackEnd));
-            }
-
-            if (client == null) {
-                logger?.Log($"Tried to set Discord RP, but no client");
-            } else {
-                client.SetPresence(rp);
-                // the IPC pipe can be down while the client keeps retrying, e.g. Discord
-                // restarting, or the pipe dropping along with a dock change
-                var what = isConnected ? "Set" : "Queued (not connected to Discord)";
-                logger?.Log($"{what} Discord RP:\n{amInfo}");
-            }
-
-            } catch (Exception ex) {
-                logger?.Log($"Couldn't set Discord RP:\n{ex}");
-            }
+        SendPresenceIfChanged(
+            amInfo,
+            songName,
+            songArtist,
+            largeImageKey,
+            largeImageText,
+            smallImageKey,
+            "",
+            statusDisplay,
+            buttons,
+            startUtc,
+            endUtc);
 
     }
     private void SetBbcSoundsPresence(AppleMusicInfo amInfo, bool showSmallImage, bool showBigImage, bool showAlbumTitle, bool hasCustomBbcClientId) {
@@ -288,6 +317,73 @@ internal class AppleMusicDiscordClient {
             }
         }
 
+        var buttons = new List<Button>();
+        if (!string.IsNullOrWhiteSpace(amInfo.SongUrl)) {
+            buttons.Add(new Button() {
+                Label = Localisation.DiscordButton_ListenOnBbcSounds,
+                Url = amInfo.SongUrl
+            });
+        }
+
+        DateTime? startUtc = null;
+        DateTime? endUtc = null;
+        if (!amInfo.IsPaused && amInfo.PlaybackStart != null) {
+            if (amInfo.PlaybackEnd != null && amInfo.PlaybackEnd > amInfo.PlaybackStart) {
+                startUtc = amInfo.PlaybackStart.Value;
+                endUtc = amInfo.PlaybackEnd.Value;
+            } else if (amInfo.IsLive) {
+                startUtc = amInfo.PlaybackStart.Value;
+            }
+        }
+
+        SendPresenceIfChanged(
+            amInfo,
+            details,
+            state,
+            largeImageKey,
+            largeImageText,
+            smallImageKey,
+            smallImageText,
+            statusDisplay,
+            buttons,
+            startUtc,
+            endUtc);
+    }
+
+    private void SendPresenceIfChanged(
+        AppleMusicInfo amInfo,
+        string details,
+        string state,
+        string largeImageKey,
+        string largeImageText,
+        string smallImageKey,
+        string smallImageText,
+        StatusDisplayType statusDisplay,
+        List<Button> buttons,
+        DateTime? startUtc,
+        DateTime? endUtc) {
+
+        var snapshot = new PresenceSnapshot(
+            ActiveClientId: activeClientID,
+            WasConnected: isConnected,
+            Details: details,
+            State: state,
+            LargeImageKey: largeImageKey,
+            LargeImageText: largeImageText,
+            SmallImageKey: smallImageKey,
+            SmallImageText: smallImageText,
+            StatusDisplay: statusDisplay,
+            Button1Label: buttons.Count > 0 ? buttons[0].Label : null,
+            Button1Url: buttons.Count > 0 ? buttons[0].Url : null,
+            Button2Label: buttons.Count > 1 ? buttons[1].Label : null,
+            Button2Url: buttons.Count > 1 ? buttons[1].Url : null,
+            StartUtc: startUtc,
+            EndUtc: endUtc);
+
+        if (client != null && lastSentPresence != null && lastSentPresence.IsEquivalentTo(snapshot)) {
+            return;
+        }
+
         try {
             var rp = new RichPresence() {
                 Details = details,
@@ -302,20 +398,15 @@ internal class AppleMusicDiscordClient {
                 StatusDisplay = statusDisplay,
             };
 
-            if (!string.IsNullOrWhiteSpace(amInfo.SongUrl)) {
-                rp.Buttons = [
-                    new Button() {
-                        Label = Localisation.DiscordButton_ListenOnBbcSounds,
-                        Url = amInfo.SongUrl
-                    }
-                ];
+            if (buttons.Count > 0) {
+                rp.Buttons = buttons.ToArray();
             }
 
-            if (!amInfo.IsPaused && amInfo.PlaybackStart != null) {
-                if (amInfo.PlaybackEnd != null && amInfo.PlaybackEnd > amInfo.PlaybackStart) {
-                    rp = rp.WithTimestamps(new Timestamps(amInfo.PlaybackStart.Value, amInfo.PlaybackEnd.Value));
-                } else if (amInfo.IsLive) {
-                    rp = rp.WithTimestamps(new Timestamps(amInfo.PlaybackStart.Value));
+            if (startUtc != null) {
+                if (endUtc != null && endUtc > startUtc) {
+                    rp = rp.WithTimestamps(new Timestamps(startUtc.Value, endUtc.Value));
+                } else {
+                    rp = rp.WithTimestamps(new Timestamps(startUtc.Value));
                 }
             }
 
@@ -323,6 +414,9 @@ internal class AppleMusicDiscordClient {
                 logger?.Log($"Tried to set Discord RP, but no client");
             } else {
                 client.SetPresence(rp);
+                lastSentPresence = snapshot;
+                // the IPC pipe can be down while the client keeps retrying, e.g. Discord
+                // restarting, or the pipe dropping along with a dock change
                 var what = isConnected ? "Set" : "Queued (not connected to Discord)";
                 logger?.Log($"{what} Discord RP:\n{amInfo}");
             }
@@ -343,6 +437,7 @@ internal class AppleMusicDiscordClient {
             return;
         }
         enabled = false;
+        lastSentPresence = null;
         client?.ClearPresence();
         DeinitClient();
     }
@@ -353,6 +448,7 @@ internal class AppleMusicDiscordClient {
         preferredClient = newClient;
 
         if (enabled) {
+            lastSentPresence = null;
             client?.ClearPresence();
             DeinitClient();
             InitClient();
@@ -367,6 +463,7 @@ internal class AppleMusicDiscordClient {
 
         if (enabled && activeClientID != defaultClientID) {
             activeClientID = string.IsNullOrEmpty(bbcSoundsClientID) ? defaultClientID : bbcSoundsClientID;
+            lastSentPresence = null;
             client?.ClearPresence();
             DeinitClient();
             InitClient();
@@ -381,13 +478,17 @@ internal class AppleMusicDiscordClient {
             }
         }
         client = new DiscordRpcClient(activeClientID, pipe: pipe, logger: logger);
-        client.OnReady += (_, _) => isConnected = true;
+        client.OnReady += (_, _) => {
+            isConnected = true;
+            lastSentPresence = null;
+        };
         client.OnConnectionFailed += (_, _) => isConnected = false;
         client.OnClose += (_, _) => isConnected = false;
         client.Initialize();
     }
     private void DeinitClient() {
         isConnected = false;
+        lastSentPresence = null;
         if (client != null) {
             client.Deinitialize();
             client.Dispose();
