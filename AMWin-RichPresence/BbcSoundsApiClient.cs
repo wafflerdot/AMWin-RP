@@ -26,6 +26,7 @@ namespace AMWin_RichPresence {
         public string? ShowTitle { get; init; }
         public string? Subtitle { get; init; }
         public string? ArtworkUrl { get; init; }
+        public string? StationLogoUrl { get; init; }
         public DateTime? StartUtc { get; init; }
         public DateTime? EndUtc { get; init; }
     }
@@ -39,6 +40,7 @@ namespace AMWin_RichPresence {
 
     internal class BbcSoundsApiClient {
         private static readonly Regex LiveIdRegex = new Regex(@"live:([a-z0-9_]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly string[] PlaceholderImageIds = ["p0bqcdzf"];
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(2);
 
         private readonly Logger? logger;
@@ -106,10 +108,10 @@ namespace AMWin_RichPresence {
             try {
                 using var cts = new CancellationTokenSource(RequestTimeout);
                 var json = await GetJsonWithFallbackAsync(
-                    $"{Constants.BbcRmsBaseUrl}/services?experience=domestic&limit=100",
-                    $"{Constants.BbcRmsBaseUrl}/services?limit=100",
+                    $"{Constants.BbcRmsBaseUrl}/networks?experience=domestic&limit=100",
+                    $"{Constants.BbcRmsBaseUrl}/networks?limit=100",
                     cts.Token,
-                    "BbcServices");
+                    "BbcNetworks");
 
                 if (json == null) {
                     return;
@@ -122,33 +124,21 @@ namespace AMWin_RichPresence {
 
                     int added = 0;
                     foreach (var item in data.EnumerateArray()) {
-                        var id = GetString(item, "id");
+                        var defaultServiceId = GetString(item, "default_service_id");
+                        var id = !string.IsNullOrWhiteSpace(defaultServiceId) ? defaultServiceId : GetString(item, "id");
                         if (string.IsNullOrWhiteSpace(id)) {
                             continue;
                         }
 
-                        string? shortTitle = null;
-                        string? longTitle = null;
-                        string? primaryTitle = null;
+                        var shortTitle = GetString(item, "short_title");
+                        var longTitle = GetString(item, "long_title");
 
-                        if (item.TryGetProperty("network", out var network) && network.ValueKind == JsonValueKind.Object) {
-                            shortTitle = GetString(network, "short_title");
-                            longTitle = GetString(network, "long_title");
-                        }
-                        if (item.TryGetProperty("titles", out var titles) && titles.ValueKind == JsonValueKind.Object) {
-                            primaryTitle = GetString(titles, "primary");
-                        }
-
-                        var displayName = !string.IsNullOrWhiteSpace(shortTitle)
-                            ? shortTitle!
-                            : (!string.IsNullOrWhiteSpace(longTitle) ? longTitle! : primaryTitle);
+                        var displayName = !string.IsNullOrWhiteSpace(longTitle)
+                            ? longTitle!
+                            : shortTitle;
 
                         if (string.IsNullOrWhiteSpace(displayName)) {
                             continue;
-                        }
-
-                        if (!displayName.StartsWith("BBC", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(longTitle) && longTitle.StartsWith("BBC", StringComparison.OrdinalIgnoreCase)) {
-                            displayName = longTitle;
                         }
 
                         var stationInfo = new BbcStationInfo(id, displayName);
@@ -160,19 +150,33 @@ namespace AMWin_RichPresence {
                         if (!string.IsNullOrWhiteSpace(longTitle)) {
                             aliases[longTitle!] = stationInfo;
                         }
-                        if (!string.IsNullOrWhiteSpace(primaryTitle)) {
-                            aliases[primaryTitle!] = stationInfo;
+
+                        if (item.TryGetProperty("services", out var services) && services.ValueKind == JsonValueKind.Array) {
+                            foreach (var svc in services.EnumerateArray()) {
+                                var svcId = GetString(svc, "id");
+                                if (string.IsNullOrWhiteSpace(svcId)) {
+                                    continue;
+                                }
+                                var svcShortTitle = GetString(svc, "short_title");
+                                var svcInfo = new BbcStationInfo(svcId, displayName);
+                                stationsById[svcId] = svcInfo;
+                                bool isDefaultService = string.Equals(svcId, id, StringComparison.OrdinalIgnoreCase);
+                                if (!string.IsNullOrWhiteSpace(svcShortTitle) && (isDefaultService || !aliases.ContainsKey(svcShortTitle!))) {
+                                    aliases[svcShortTitle!] = svcInfo;
+                                }
+                            }
                         }
+
                         added++;
                     }
 
                     if (added > 0) {
                         RebuildSortedAliases();
-                        logger?.Log($"[BbcSoundsApi] Loaded {added} services from BBC RMS directory");
+                        logger?.Log($"[BbcSoundsApi] Loaded {added} networks from BBC RMS directory");
                     }
                 }
             } catch (Exception ex) {
-                logger?.Log($"[BbcSoundsApi] Could not load BBC services directory: {ex.Message}");
+                logger?.Log($"[BbcSoundsApi] Could not load BBC networks directory: {ex.Message}");
             }
         }
 
@@ -318,8 +322,8 @@ namespace AMWin_RichPresence {
             try {
                 var encodedId = Uri.EscapeDataString(stationId);
                 var json = await GetJsonWithFallbackAsync(
-                    $"{Constants.BbcRmsBaseUrl}/my/broadcasts/sub-services/poll/{encodedId}?experience=domestic&offset=0&limit=1",
-                    $"{Constants.BbcRmsBaseUrl}/services/{encodedId}/broadcasts/latest?experience=domestic&limit=1",
+                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?experience=domestic&offset=0&limit=1",
+                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?offset=0&limit=1",
                     ct,
                     "BbcBroadcast");
 
@@ -335,15 +339,20 @@ namespace AMWin_RichPresence {
                     var item = data[0];
                     string? showTitle = null;
                     string? subtitle = null;
+                    string? stationLogoUrl = null;
                     if (item.TryGetProperty("titles", out var titles) && titles.ValueKind == JsonValueKind.Object) {
                         showTitle = GetString(titles, "primary");
                         subtitle = GetString(titles, "secondary");
+                    }
+                    if (item.TryGetProperty("network", out var network) && network.ValueKind == JsonValueKind.Object) {
+                        stationLogoUrl = FormatNetworkLogoUrl(GetString(network, "logo_url"));
                     }
 
                     return new BbcLiveBroadcastInfo {
                         ShowTitle = showTitle?.Trim(),
                         Subtitle = subtitle?.Trim(),
                         ArtworkUrl = FormatImageUrl(GetString(item, "image_url")),
+                        StationLogoUrl = stationLogoUrl,
                         StartUtc = GetDateTimeUtc(item, "start"),
                         EndUtc = GetDateTimeUtc(item, "end")
                     };
@@ -384,8 +393,30 @@ namespace AMWin_RichPresence {
             if (string.IsNullOrWhiteSpace(url)) {
                 return null;
             }
+            if (PlaceholderImageIds.Any(id => url.Contains(id, StringComparison.OrdinalIgnoreCase))) {
+                return null;
+            }
             var formatted = url.Replace("{recipe}", "512x512", StringComparison.OrdinalIgnoreCase);
             if (formatted.StartsWith("http://ichef.bbci.co.uk", StringComparison.OrdinalIgnoreCase)) {
+                formatted = "https://" + formatted["http://".Length..];
+            }
+            if (!formatted.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                && !formatted.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) {
+                return null;
+            }
+            return formatted;
+        }
+
+        private static string? FormatNetworkLogoUrl(string? template) {
+            if (string.IsNullOrWhiteSpace(template)) {
+                return null;
+            }
+            var formatted = template
+                .Replace("{type}", "colour", StringComparison.OrdinalIgnoreCase)
+                .Replace("{size}", "450", StringComparison.OrdinalIgnoreCase)
+                .Replace("{format}", "png", StringComparison.OrdinalIgnoreCase);
+            if (formatted.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                && formatted.Contains("bbci.co.uk", StringComparison.OrdinalIgnoreCase)) {
                 formatted = "https://" + formatted["http://".Length..];
             }
             if (!formatted.StartsWith("https://", StringComparison.OrdinalIgnoreCase)

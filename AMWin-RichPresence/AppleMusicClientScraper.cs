@@ -25,6 +25,7 @@ namespace AMWin_RichPresence {
         public bool IsLive = false;
         public string? StationName = null;
         public string? StationId = null;
+        public string? StationLogoUrl = null;
         public string? ShowName = null;
         public string SongName;
         public string SongSubTitle;

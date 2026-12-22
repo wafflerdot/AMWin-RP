@@ -158,6 +158,8 @@ namespace AMWin_RichPresence {
 
             var liveState = await apiClient.GetLiveStateAsync(station);
             var showName = liveState?.CurrentBroadcast?.ShowTitle;
+            var broadcastArtwork = liveState?.CurrentBroadcast?.ArtworkUrl;
+            var stationLogo = liveState?.CurrentBroadcast?.StationLogoUrl;
             var liveUrl = string.Format(Constants.BbcSoundsLiveUrlFormat, station.StationId);
 
             if (liveState?.CurrentTrack != null) {
@@ -172,11 +174,12 @@ namespace AMWin_RichPresence {
                     IsLive = true,
                     StationName = station.DisplayName,
                     StationId = station.StationId,
+                    StationLogoUrl = stationLogo,
                     ShowName = showName,
                     IsPaused = match.IsPaused,
                     SongUrl = liveUrl,
                     SongDuration = track.DurationSeconds,
-                    CoverArtUrl = track.ArtworkUrl
+                    CoverArtUrl = track.ArtworkUrl ?? broadcastArtwork
                 };
 
                 if (currentSong != newInfo) {
@@ -187,13 +190,12 @@ namespace AMWin_RichPresence {
                 } else {
                     currentSong.IsPaused = match.IsPaused;
                     currentSong.ShowName = showName;
+                    currentSong.StationLogoUrl ??= stationLogo;
                     currentSong.SongDuration ??= track.DurationSeconds;
-                    if (currentSong.CoverArtUrl == null && track.ArtworkUrl != null) {
-                        currentSong.CoverArtUrl = track.ArtworkUrl;
-                    }
+                    currentSong.CoverArtUrl ??= track.ArtworkUrl ?? broadcastArtwork;
                 }
 
-                await EnrichLiveTrackAsync(liveState.CurrentBroadcast?.ArtworkUrl);
+                await EnrichLiveTrackAsync(broadcastArtwork);
 
                 if (!match.IsPaused && currentTrackStartedUtc != null) {
                     currentSong.PlaybackStart = currentTrackStartedUtc;
@@ -226,10 +228,11 @@ namespace AMWin_RichPresence {
                 IsLive = true,
                 StationName = station.DisplayName,
                 StationId = station.StationId,
+                StationLogoUrl = stationLogo,
                 ShowName = showName,
                 IsPaused = match.IsPaused,
                 SongUrl = liveUrl,
-                CoverArtUrl = liveState?.CurrentBroadcast?.ArtworkUrl
+                CoverArtUrl = broadcastArtwork ?? stationLogo
             };
 
             if (!match.IsPaused
@@ -336,7 +339,8 @@ namespace AMWin_RichPresence {
 
             if (station != null) {
                 var liveState = await apiClient.GetLiveStateAsync(station);
-                info.CoverArtUrl = liveState?.CurrentBroadcast?.ArtworkUrl;
+                info.StationLogoUrl = liveState?.CurrentBroadcast?.StationLogoUrl;
+                info.CoverArtUrl = liveState?.CurrentBroadcast?.ArtworkUrl ?? liveState?.CurrentBroadcast?.StationLogoUrl;
             }
 
             currentSong = info;

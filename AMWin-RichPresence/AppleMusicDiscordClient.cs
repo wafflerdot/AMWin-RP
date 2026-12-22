@@ -92,7 +92,7 @@ internal class AppleMusicDiscordClient {
         }
 
         if (isBbcSounds) {
-            SetBbcSoundsPresence(amInfo, showBigImage, showAlbumTitle, hasCustomBbcClientId);
+            SetBbcSoundsPresence(amInfo, showSmallImage, showBigImage, showAlbumTitle, hasCustomBbcClientId);
             return;
         }
 
@@ -202,7 +202,7 @@ internal class AppleMusicDiscordClient {
             }
 
     }
-    private void SetBbcSoundsPresence(AppleMusicInfo amInfo, bool showBigImage, bool showAlbumTitle, bool hasCustomBbcClientId) {
+    private void SetBbcSoundsPresence(AppleMusicInfo amInfo, bool showSmallImage, bool showBigImage, bool showAlbumTitle, bool hasCustomBbcClientId) {
         string stationLabel = !string.IsNullOrWhiteSpace(amInfo.StationName) ? amInfo.StationName! : "BBC Sounds";
         bool useStationStatusFallback = statusDisplayOptions == RPStatusDisplayOptions.AppleMusic && !hasCustomBbcClientId;
 
@@ -275,15 +275,28 @@ internal class AppleMusicDiscordClient {
             state = state.Substring(0, 60) + "...";
         }
 
+        string largeImageKey = (showBigImage ? (amInfo.CoverArtUrl ?? amInfo.StationLogoUrl) : null) ?? "";
+        string smallImageKey = (showSmallImage
+            && !string.IsNullOrWhiteSpace(amInfo.StationLogoUrl)
+            && !string.Equals(amInfo.StationLogoUrl, largeImageKey, StringComparison.OrdinalIgnoreCase))
+            ? amInfo.StationLogoUrl!
+            : "";
+        string smallImageText = !string.IsNullOrEmpty(smallImageKey) ? TrimString(stationLabel) : "";
+        if (smallImageText.Length > 0) {
+            while (smallImageText.Length < 2) {
+                smallImageText += "\u0000";
+            }
+        }
+
         try {
             var rp = new RichPresence() {
                 Details = details,
                 State = state,
                 Assets = new Assets() {
-                    LargeImageKey = (showBigImage ? amInfo.CoverArtUrl : null) ?? "",
+                    LargeImageKey = largeImageKey,
                     LargeImageText = largeImageText,
-                    SmallImageKey = "",
-                    SmallImageText = ""
+                    SmallImageKey = smallImageKey,
+                    SmallImageText = smallImageText
                 },
                 Type = ActivityType.Listening,
                 StatusDisplay = statusDisplay,
