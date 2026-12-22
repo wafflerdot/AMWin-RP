@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish release artifacts
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $proj = "AMWin-RichPresence/AMWin-RichPresence.csproj"
+          $out = "AMWin-RichPresence/bin/Publish"
+
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          $targets = @(
+            @{ Name = "x64-WithRuntime";   Rid = "win-x64";   SelfContained = "true";  Extra = @("-p:IncludeNativeLibrariesForSelfExtract=true"); ZipSuffix = "x64" },
+            @{ Name = "arm64-WithRuntime"; Rid = "win-arm64"; SelfContained = "true";  Extra = @("-p:IncludeNativeLibrariesForSelfExtract=true"); ZipSuffix = "arm64" },
+            @{ Name = "x64-NoRuntime";     Rid = "win-x64";   SelfContained = "false"; Extra = @();                                                ZipSuffix = "x64-NoRuntime" },
+            @{ Name = "arm64-NoRuntime";   Rid = "win-arm64"; SelfContained = "false"; Extra = @();                                                ZipSuffix = "arm64-NoRuntime" }
+          )
+
+          foreach ($t in $targets) {
+            $dest = "$out/$($t.Name)"
+            $publishArgs = @(
+              "publish", $proj,
+              "-c", "Release",
+              "-r", $t.Rid,
+              "--self-contained", $t.SelfContained,
+              "-p:PublishSingleFile=true",
+              "-p:DebugType=None",
+              "-p:DebugSymbols=false",
+              "-o", $dest
+            ) + $t.Extra
+
+            Write-Host "Publishing $($t.Name)..."
+            dotnet @publishArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "dotnet publish failed for $($t.Name) with exit code $LASTEXITCODE"
+            }
+
+            $zipPath = "$out/AMWin-RichPresence-$tag-$($t.ZipSuffix).zip"
+            Compress-Archive -Force -Path "$dest/*" -DestinationPath $zipPath
+          }
+
+          Copy-Item -Force "$out/x64-NoRuntime/AMWin-RichPresence.exe" "$out/AMWin-RichPresence.exe"
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $out = "AMWin-RichPresence/bin/Publish"
+          $files = @(
+            "$out/AMWin-RichPresence.exe",
+            "$out/AMWin-RichPresence-$tag-x64.zip",
+            "$out/AMWin-RichPresence-$tag-arm64.zip",
+            "$out/AMWin-RichPresence-$tag-x64-NoRuntime.zip",
+            "$out/AMWin-RichPresence-$tag-arm64-NoRuntime.zip"
+          )
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title $tag --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release command failed for $tag with exit code $LASTEXITCODE"
+          }
