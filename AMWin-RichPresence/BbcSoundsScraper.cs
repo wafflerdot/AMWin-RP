@@ -197,12 +197,25 @@ namespace AMWin_RichPresence {
 
                 await EnrichLiveTrackAsync(broadcastArtwork);
 
-                if (!match.IsPaused && currentTrackStartedUtc != null) {
-                    currentSong.PlaybackStart = currentTrackStartedUtc;
-                    currentSong.PlaybackEnd = currentSong.SongDuration != null
-                        ? currentTrackStartedUtc.Value.AddSeconds(currentSong.SongDuration.Value)
-                        : null;
-                    currentSong.CurrentTime = (int)Math.Max(0, (DateTime.UtcNow - currentTrackStartedUtc.Value).TotalSeconds);
+                if (!match.IsPaused) {
+                    var nowUtc = DateTime.UtcNow;
+                    if (TryComputeTrackWindow(liveState.CurrentBroadcast, track, nowUtc, out var realStart, out var realEnd)) {
+                        currentSong.PlaybackStart = realStart;
+                        currentSong.PlaybackEnd = realEnd ?? (currentSong.SongDuration != null
+                            ? realStart.AddSeconds(currentSong.SongDuration.Value)
+                            : null);
+                        currentSong.CurrentTime = (int)Math.Max(0, (nowUtc - realStart).TotalSeconds);
+                    } else if (currentTrackStartedUtc != null) {
+                        currentSong.PlaybackStart = currentTrackStartedUtc;
+                        currentSong.PlaybackEnd = currentSong.SongDuration != null
+                            ? currentTrackStartedUtc.Value.AddSeconds(currentSong.SongDuration.Value)
+                            : null;
+                        currentSong.CurrentTime = (int)Math.Max(0, (nowUtc - currentTrackStartedUtc.Value).TotalSeconds);
+                    } else {
+                        currentSong.PlaybackStart = null;
+                        currentSong.PlaybackEnd = null;
+                        currentSong.CurrentTime = null;
+                    }
                 } else {
                     currentSong.PlaybackStart = null;
                     currentSong.PlaybackEnd = null;
@@ -471,6 +484,49 @@ namespace AMWin_RichPresence {
             }
 
             return (webCatalogPids, standaloneBbcPids, bbcWindowTitles);
+        }
+
+        private static bool TryComputeTrackWindow(
+            BbcLiveBroadcastInfo? broadcast,
+            BbcLiveSegmentInfo track,
+            DateTime nowUtc,
+            out DateTime startUtc,
+            out DateTime? endUtc) {
+            startUtc = default;
+            endUtc = null;
+
+            if (broadcast?.StartUtc == null || track.OffsetStart == null || track.OffsetStart.Value < 0) {
+                return false;
+            }
+
+            var calcStart = broadcast.StartUtc.Value.AddSeconds(track.OffsetStart.Value);
+            DateTime? calcEnd = null;
+            if (track.OffsetEnd.HasValue && track.OffsetEnd.Value > track.OffsetStart.Value) {
+                calcEnd = broadcast.StartUtc.Value.AddSeconds(track.OffsetEnd.Value);
+            } else if (track.DurationSeconds.HasValue && track.DurationSeconds.Value > 0) {
+                calcEnd = calcStart.AddSeconds(track.DurationSeconds.Value);
+            }
+
+            if (calcStart > nowUtc.AddSeconds(30)) {
+                return false;
+            }
+            if ((nowUtc - calcStart) > TimeSpan.FromHours(2)) {
+                return false;
+            }
+            if (calcEnd.HasValue && calcEnd.Value <= nowUtc.AddSeconds(-15)) {
+                return false;
+            }
+
+            if (calcStart > nowUtc) {
+                calcStart = nowUtc;
+                if (calcEnd.HasValue && calcEnd.Value <= calcStart && track.DurationSeconds.HasValue && track.DurationSeconds.Value > 0) {
+                    calcEnd = calcStart.AddSeconds(track.DurationSeconds.Value);
+                }
+            }
+
+            startUtc = calcStart;
+            endUtc = calcEnd;
+            return true;
         }
 
         private static TimelineInfo ReadTimeline(GlobalSystemMediaTransportControlsSession session, bool isPaused) {

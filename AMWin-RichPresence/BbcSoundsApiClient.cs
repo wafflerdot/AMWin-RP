@@ -322,8 +322,8 @@ namespace AMWin_RichPresence {
             try {
                 var encodedId = Uri.EscapeDataString(stationId);
                 var json = await GetJsonWithFallbackAsync(
-                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?experience=domestic&offset=0&limit=1",
-                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?offset=0&limit=1",
+                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?experience=domestic&offset=0&limit=2",
+                    $"{Constants.BbcRmsBaseUrl}/broadcasts/poll/{encodedId}?offset=0&limit=2",
                     ct,
                     "BbcBroadcast");
 
@@ -336,7 +336,18 @@ namespace AMWin_RichPresence {
                         return null;
                     }
 
-                    var item = data[0];
+                    var now = DateTime.UtcNow;
+                    JsonElement item = data[0];
+                    foreach (var candidate in data.EnumerateArray()) {
+                        var candidateStart = GetDateTimeUtc(candidate, "start");
+                        var candidateEnd = GetDateTimeUtc(candidate, "end");
+                        if (candidateStart.HasValue && candidateEnd.HasValue
+                            && candidateStart.Value <= now && candidateEnd.Value > now) {
+                            item = candidate;
+                            break;
+                        }
+                    }
+
                     string? showTitle = null;
                     string? subtitle = null;
                     string? stationLogoUrl = null;
