@@ -251,8 +251,8 @@ namespace AMWin_RichPresence {
                 CoverArtUrl = broadcastArtwork ?? stationLogo
             };
 
-            var showStart = liveState?.CurrentBroadcast?.StartUtc?.Add(delay);
-            var showEnd = liveState?.CurrentBroadcast?.EndUtc?.Add(delay);
+            var showStart = liveState?.CurrentBroadcast?.StartUtc;
+            var showEnd = liveState?.CurrentBroadcast?.EndUtc;
             if (!match.IsPaused && showStart != null && showEnd != null && showStart <= nowUtc && showEnd > nowUtc) {
                 talkInfo.PlaybackStart = showStart;
                 talkInfo.PlaybackEnd = showEnd;
