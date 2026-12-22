@@ -1,11 +1,13 @@
 using Meziantou.Framework.Win32;
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Wpf.Ui.Appearance;
@@ -532,8 +534,18 @@ namespace AMWin_RichPresence {
             );
         }
 
+        protected override void OnClosing(CancelEventArgs e) {
+            base.OnClosing(e);
+            if (!e.Cancel && IsLoaded && new WindowInteropHelper(this).Handle != IntPtr.Zero) {
+                try {
+                    SystemThemeWatcher.UnWatch(this);
+                } catch (InvalidOperationException) {
+                    // Ignore if the window handle is already unavailable so closing Settings never crashes the tray app.
+                }
+            }
+        }
+
         protected override void OnClosed(EventArgs e) {
-            SystemThemeWatcher.UnWatch(this);
             base.OnClosed(e);
             Application.Current?.Dispatcher.BeginInvoke(
                 System.Windows.Threading.DispatcherPriority.Background,
